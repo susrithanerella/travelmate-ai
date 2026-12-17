@@ -1,0 +1,8 @@
+{
+  "name": "TRAVELMATE AI",
+  "description": "Intelligent budget-based travel planner that crafts personalized itineraries, transport routes, and group trips tailored to your timeline and budget.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
