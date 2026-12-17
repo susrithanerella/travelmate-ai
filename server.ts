@@ -7,16 +7,29 @@ import { GoogleGenAI } from '@google/genai';
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
 
-const PORT = 3000;
+const PORT = Number(process.env.PORT) || 3000;
 const isProduction = process.env.NODE_ENV === 'production';
 
-const ai = new GoogleGenAI({
-  apiKey: process.env.GEMINI_API_KEY,
-  httpOptions: {
-    headers: { 'User-Agent': 'aistudio-build' },
-    retryOptions: { attempts: 1 },
-  },
-});
+let cachedAiClient: GoogleGenAI | null = null;
+let cachedApiKey: string | undefined;
+
+function getAiClient(): GoogleGenAI {
+  const apiKey = process.env.GEMINI_API_KEY;
+  if (!apiKey) {
+    throw new Error('GEMINI_API_KEY is not configured.');
+  }
+  if (!cachedAiClient || cachedApiKey !== apiKey) {
+    cachedApiKey = apiKey;
+    cachedAiClient = new GoogleGenAI({
+      apiKey,
+      httpOptions: {
+        headers: { 'User-Agent': 'aistudio-build' },
+        retryOptions: { attempts: 1 },
+      },
+    });
+  }
+  return cachedAiClient;
+}
 
 const travelPlanSchema = {
   type: 'object',
@@ -280,7 +293,7 @@ async function createWithRetry(
   for (const model of models) {
     for (let i = 0; i < attempts; i++) {
       try {
-        return await ai.interactions.create({
+        return await getAiClient().interactions.create({
           model,
           input: prompt,
           system_instruction: systemInstruction,
@@ -659,6 +672,10 @@ async function startServer() {
         error: `Failed to generate photography suggestions: ${message}`,
       });
     }
+  });
+
+  app.all('/api/*', (_req, res) => {
+    res.status(404).json({ error: 'API route not found.' });
   });
 
   if (!isProduction) {
