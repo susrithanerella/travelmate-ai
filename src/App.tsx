@@ -1,5 +1,8 @@
 import React, { useEffect, useState } from 'react';
+import type { User } from '@supabase/supabase-js';
+import { AlertCircle, Compass, Loader2, X } from 'lucide-react';
 import type {
+  CollaboratorRole,
   GroupItineraryStop,
   GroupPhoto,
   NavPage,
@@ -9,8 +12,27 @@ import type {
   TravelGroup,
   TravelPlanRequest,
   TravelPlanResult,
+  TripInvitation,
   UserProfile,
 } from './types/travel';
+import { supabase } from './lib/supabase';
+import {
+  acceptTripInvitationInSupabase,
+  createTripInSupabase,
+  deleteTripInSupabase,
+  ensureSupabaseUserProfile,
+  fetchInvitationsFromSupabase,
+  fetchUserTripsFromSupabase,
+  leaveCollaborativeTripInSupabase,
+  migrateLegacyLocalTripsToSupabase,
+  rejectTripInvitationInSupabase,
+  removeCollaboratorFromSupabase,
+  revokeTripInvitationInSupabase,
+  saveSupabaseUserProfile,
+  sendTripInvitationInSupabase,
+  updateCollaboratorRoleInSupabase,
+  updateTripInSupabase,
+} from './services/supabaseTravelService';
 import { groupCollaborationService } from './services/groupCollaborationService';
 import {
   DEFAULT_PROFILE,
@@ -18,10 +40,10 @@ import {
   SAMPLE_DESTINATIONS,
   SAMPLE_EXPERIENCES,
   SAMPLE_TRAVEL_GROUPS,
-  SAMPLE_UPCOMING_TRIPS,
 } from './data/sampleTravelData';
 import { Navbar } from './components/Navbar';
 import { Footer } from './components/Footer';
+import { AuthPage } from './pages/AuthPage';
 import { HomePage, type HomeQuickLauncherState } from './pages/HomePage';
 import { PlanTripPage } from './pages/PlanTripPage';
 import { HotelSelectionPage, type HotelViewState } from './pages/HotelSelectionPage';
@@ -36,14 +58,11 @@ import {
 } from './pages/PhotographyAssistantPage';
 import { calculateDynamicTripBudget } from './utils/budgetCalculator';
 
-const STORAGE_KEYS = {
-  trips: 'travelmate_trips_v1',
-  groups: 'travelmate_groups_v1',
-  profile: 'travelmate_profile_v1',
-  plannerDraft: 'travelmate_planner_draft_v1',
-  generatedPlan: 'travelmate_generated_plan_v1',
-  uiState: 'travelmate_ui_state_v1',
-};
+const DEMO_GROUPS_STORAGE_KEY = 'travelmate_demo_groups_v3_inr';
+
+function userStorageKey(uid: string, suffix: string): string {
+  return `travelmate_${uid}_${suffix}_v3`;
+}
 
 interface StoredGeneratedPlanState {
   plan: TravelPlanResult | null;
@@ -58,7 +77,7 @@ function createDefaultDraft(profile: UserProfile): PlannerDraftState {
   end.setDate(end.getDate() + durationDays);
   return {
     step: 1,
-    startingLocation: profile.homeCity || 'Boston, MA',
+    startingLocation: profile.homeCity || 'Guntur, India',
     destination: '',
     startDate,
     returnDate: end.toISOString().slice(0, 10),
@@ -68,7 +87,7 @@ function createDefaultDraft(profile: UserProfile): PlannerDraftState {
     travelers: 2,
     rooms: 1,
     transportation: profile.defaultTransport || 'High-Speed Train',
-    budgetPerPerson: 1100,
+    budgetPerPerson: 35000,
     selectedHotelTierId: 'budget',
     selectedTransportTierId: 'saver',
     selectedHotelId: null,
@@ -101,7 +120,12 @@ function pickImageForDestination(destination: string): string {
   if (lower.includes('lisbon') || lower.includes('portugal') || lower.includes('sintra')) {
     return IMAGES.lisbonCoast;
   }
-  if (lower.includes('swiss') || lower.includes('alps') || lower.includes('zurich') || lower.includes('bernina')) {
+  if (
+    lower.includes('swiss') ||
+    lower.includes('alps') ||
+    lower.includes('zurich') ||
+    lower.includes('bernina')
+  ) {
     return IMAGES.swissRail;
   }
   if (lower.includes('bali') || lower.includes('ubud') || lower.includes('indonesia')) {
@@ -116,209 +140,430 @@ function pickImageForDestination(destination: string): string {
   return IMAGES.heroMediterranean;
 }
 
+function getFriendlySyncError(err: unknown): string {
+  const msg = err instanceof Error ? err.message : String(err);
+  if (
+    msg.toLowerCase().includes('row-level security') ||
+    msg.toLowerCase().includes('permission')
+  ) {
+    return 'Permission denied by database security policy. Verify your account and access role.';
+  }
+  if (msg.toLowerCase().includes('jwt expired')) {
+    return 'Your session expired. Please sign in again.';
+  }
+  return msg;
+}
+
 export default function App() {
-  const [trips, setTrips] = useState<SavedTrip[]>(() =>
-    loadFromStorage(STORAGE_KEYS.trips, SAMPLE_UPCOMING_TRIPS)
-  );
+  // Supabase Authentication State
+  const [authReady, setAuthReady] = useState(false);
+  const [supabaseUser, setSupabaseUser] = useState<User | null>(null);
+  const [isPasswordRecovery, setIsPasswordRecovery] = useState(false);
+  const [verificationTick, setVerificationTick] = useState(0);
+  const [syncError, setSyncError] = useState<string | null>(null);
+
+  // Supabase User Profile & Trips
+  const [trips, setTrips] = useState<SavedTrip[]>([]);
+  const [incomingInvitations, setIncomingInvitations] = useState<TripInvitation[]>([]);
+  const [sentInvitations, setSentInvitations] = useState<TripInvitation[]>([]);
+  const [profile, setProfile] = useState<UserProfile>(DEFAULT_PROFILE);
+
+  // Sample Group Explorer Demo Data
   const [groups, setGroups] = useState<TravelGroup[]>(() => {
-    const stored = loadFromStorage<TravelGroup[]>(STORAGE_KEYS.groups, SAMPLE_TRAVEL_GROUPS);
+    const stored = loadFromStorage<TravelGroup[]>(
+      DEMO_GROUPS_STORAGE_KEY,
+      SAMPLE_TRAVEL_GROUPS
+    );
     return stored.map((g, idx) => {
       const sampleFallback =
-        SAMPLE_TRAVEL_GROUPS.find((s) => s.id === g.id) || SAMPLE_TRAVEL_GROUPS[idx % SAMPLE_TRAVEL_GROUPS.length];
+        SAMPLE_TRAVEL_GROUPS.find((s) => s.id === g.id) ||
+        SAMPLE_TRAVEL_GROUPS[idx % SAMPLE_TRAVEL_GROUPS.length];
       return {
         ...sampleFallback,
         ...g,
         inviteCode: g.inviteCode || sampleFallback?.inviteCode || `TM-TRP-${1000 + idx}`,
         isUserLocationShared: g.isUserLocationShared ?? g.joined,
-        members: Array.isArray(g.members) && g.members.length > 0 ? g.members : sampleFallback?.members || [],
+        members:
+          Array.isArray(g.members) && g.members.length > 0
+            ? g.members
+            : sampleFallback?.members || [],
         sharedItinerary:
           Array.isArray(g.sharedItinerary) && g.sharedItinerary.length > 0
             ? g.sharedItinerary
             : sampleFallback?.sharedItinerary || [],
-        photos: Array.isArray(g.photos) && g.photos.length > 0 ? g.photos : sampleFallback?.photos || [],
+        photos:
+          Array.isArray(g.photos) && g.photos.length > 0
+            ? g.photos
+            : sampleFallback?.photos || [],
       };
     });
   });
-  const [profile, setProfile] = useState<UserProfile>(() =>
-    loadFromStorage(STORAGE_KEYS.profile, DEFAULT_PROFILE)
+
+  // Scoped workspace draft & cross-page UI state
+  const [plannerDraft, setPlannerDraft] = useState<PlannerDraftState>(() =>
+    createDefaultDraft(DEFAULT_PROFILE)
   );
-  const [plannerDraft, setPlannerDraft] = useState<PlannerDraftState>(() => {
-    const defaults = createDefaultDraft(DEFAULT_PROFILE);
-    const stored = loadFromStorage<Partial<PlannerDraftState>>(STORAGE_KEYS.plannerDraft, defaults);
-    return {
-      ...defaults,
-      ...stored,
-      rooms: stored.rooms ?? Math.ceil((stored.travelers ?? defaults.travelers) / 2),
-      selectedHotelTierId: stored.selectedHotelTierId ?? 'budget',
-      selectedTransportTierId: stored.selectedTransportTierId ?? 'saver',
-    };
+  const [generatedPlan, setGeneratedPlan] = useState<TravelPlanResult | null>(null);
+  const [isGeneratedPlanSaved, setIsGeneratedPlanSaved] = useState<boolean>(false);
+  const [lastSavedTripId, setLastSavedTripId] = useState<string | null>(null);
+
+  const [currentPage, setCurrentPage] = useState<NavPage>('home');
+  const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
+
+  const [quickLauncherState, setQuickLauncherState] = useState<HomeQuickLauncherState>({
+    from: DEFAULT_PROFILE.homeCity,
+    to: '',
+    budget: '45000',
+  });
+  const [exploreViewState, setExploreViewState] = useState<ExploreViewState>({
+    regionFilter: 'All',
+    budgetTier: 'all',
+    query: '',
+  });
+  const [tripsViewState, setTripsViewState] = useState<TripsViewState>({
+    filter: 'All',
+    query: '',
+  });
+  const [groupsViewState, setGroupsViewState] = useState<GroupsViewState>({
+    mode: 'collab',
+    selectedCollabTripId: null,
+    filter: 'all',
+    selectedGroupId: null,
+    hubTab: 'overview',
+  });
+  const [hotelViewState, setHotelViewState] = useState<HotelViewState>({
+    budgetFilterOnly: true,
+    tierFilter: 'all',
+    sortBy: 'price-asc',
+  });
+  const [transportViewState, setTransportViewState] = useState<TransportViewState>({
+    budgetFilterOnly: true,
+    typeFilter: 'All',
+  });
+  const [photoAssistantState, setPhotoAssistantState] = useState<PhotoAssistantViewState>({
+    locationInput: 'Higashiyama, Kyoto',
+    landmarkFocus: '',
+    lightingMood: 'Golden Hour (Sunrise / Sunset)',
+    partySize: 2,
+    activeCategory: 'All',
+    targetTripId: '',
+    guide: null,
   });
 
-  const storedPlanState = loadFromStorage<StoredGeneratedPlanState>(
-    STORAGE_KEYS.generatedPlan,
-    { plan: null, isSaved: false, lastSavedTripId: null }
-  );
-  const [generatedPlan, setGeneratedPlan] = useState<TravelPlanResult | null>(
-    storedPlanState.plan
-  );
-  const [isGeneratedPlanSaved, setIsGeneratedPlanSaved] = useState<boolean>(
-    storedPlanState.isSaved
-  );
-  const [lastSavedTripId, setLastSavedTripId] = useState<string | null>(
-    storedPlanState.lastSavedTripId
-  );
+  // 1. Subscribe to Supabase Auth Session & Recovery Events
+  useEffect(() => {
+    if (!supabase) {
+      setAuthReady(true);
+      setSupabaseUser(null);
+      return;
+    }
 
-  // Retained cross-page UI & filter state
-  const storedUiState = loadFromStorage<{
-    currentPage?: NavPage;
-    selectedTripId?: string | null;
-    quickLauncherState?: HomeQuickLauncherState;
-    exploreViewState?: ExploreViewState;
-    tripsViewState?: TripsViewState;
-    groupsViewState?: GroupsViewState;
-    hotelViewState?: HotelViewState;
-    transportViewState?: TransportViewState;
-    photoAssistantState?: PhotoAssistantViewState;
-  }>(STORAGE_KEYS.uiState, {});
+    let active = true;
 
-  const [currentPage, setCurrentPage] = useState<NavPage>(
-    storedUiState.currentPage || 'home'
-  );
-  const [selectedTripId, setSelectedTripId] = useState<string | null>(
-    storedUiState.selectedTripId ?? null
-  );
+    void supabase.auth.getSession().then(({ data }) => {
+      if (!active) return;
+      setSupabaseUser(data.session?.user ?? null);
+      setAuthReady(true);
+    });
 
-  const [quickLauncherState, setQuickLauncherState] = useState<HomeQuickLauncherState>(
-    () =>
-      storedUiState.quickLauncherState || {
-        from: profile.homeCity || 'Boston, MA',
-        to: '',
-        budget: '1800',
+    const { data: authSub } = supabase.auth.onAuthStateChange((event, session) => {
+      if (!active) return;
+      if (event === 'PASSWORD_RECOVERY') {
+        setIsPasswordRecovery(true);
+      } else if (event === 'SIGNED_OUT') {
+        setIsPasswordRecovery(false);
       }
-  );
-  const [exploreViewState, setExploreViewState] = useState<ExploreViewState>(
-    () =>
-      storedUiState.exploreViewState || {
+      setSupabaseUser(session?.user ?? null);
+      setAuthReady(true);
+    });
+
+    return () => {
+      active = false;
+      authSub.subscription.unsubscribe();
+    };
+  }, []);
+
+  const isUserVerified = Boolean(supabaseUser?.email_confirmed_at);
+  const verifiedUid =
+    supabaseUser && isUserVerified && !isPasswordRecovery ? supabaseUser.id : null;
+
+  // 2. Load per-user local draft/UI cache when verified user changes
+  useEffect(() => {
+    if (!verifiedUid) {
+      setTrips([]);
+      setIncomingInvitations([]);
+      setSentInvitations([]);
+      setProfile(DEFAULT_PROFILE);
+      setPlannerDraft(createDefaultDraft(DEFAULT_PROFILE));
+      setGeneratedPlan(null);
+      setIsGeneratedPlanSaved(false);
+      setLastSavedTripId(null);
+      setSelectedTripId(null);
+      setCurrentPage('home');
+      setSyncError(null);
+      return;
+    }
+
+    const defaults = createDefaultDraft(DEFAULT_PROFILE);
+    const storedDraft = loadFromStorage<Partial<PlannerDraftState>>(
+      userStorageKey(verifiedUid, 'draft'),
+      defaults
+    );
+    setPlannerDraft({
+      ...defaults,
+      ...storedDraft,
+      rooms:
+        storedDraft.rooms ??
+        Math.ceil((storedDraft.travelers ?? defaults.travelers) / 2),
+      selectedHotelTierId: storedDraft.selectedHotelTierId ?? 'budget',
+      selectedTransportTierId: storedDraft.selectedTransportTierId ?? 'saver',
+    });
+
+    const storedPlan = loadFromStorage<StoredGeneratedPlanState>(
+      userStorageKey(verifiedUid, 'plan'),
+      { plan: null, isSaved: false, lastSavedTripId: null }
+    );
+    setGeneratedPlan(storedPlan.plan);
+    setIsGeneratedPlanSaved(storedPlan.isSaved);
+    setLastSavedTripId(storedPlan.lastSavedTripId);
+
+    const storedUi = loadFromStorage<{
+      currentPage?: NavPage;
+      selectedTripId?: string | null;
+      quickLauncherState?: HomeQuickLauncherState;
+      exploreViewState?: ExploreViewState;
+      tripsViewState?: TripsViewState;
+      groupsViewState?: GroupsViewState;
+      hotelViewState?: HotelViewState;
+      transportViewState?: TransportViewState;
+      photoAssistantState?: PhotoAssistantViewState;
+    }>(userStorageKey(verifiedUid, 'ui'), {});
+
+    setCurrentPage(storedUi.currentPage || 'home');
+    setSelectedTripId(storedUi.selectedTripId ?? null);
+    setQuickLauncherState(
+      storedUi.quickLauncherState || {
+        from: DEFAULT_PROFILE.homeCity,
+        to: '',
+        budget: '45000',
+      }
+    );
+    setExploreViewState(
+      storedUi.exploreViewState || {
         regionFilter: 'All',
         budgetTier: 'all',
         query: '',
       }
-  );
-  const [tripsViewState, setTripsViewState] = useState<TripsViewState>(
-    () =>
-      storedUiState.tripsViewState || {
+    );
+    setTripsViewState(
+      storedUi.tripsViewState || {
         filter: 'All',
         query: '',
       }
-  );
-  const [groupsViewState, setGroupsViewState] = useState<GroupsViewState>(
-    () =>
-      storedUiState.groupsViewState || {
+    );
+    setGroupsViewState(
+      storedUi.groupsViewState || {
+        mode: 'collab',
+        selectedCollabTripId: null,
         filter: 'all',
         selectedGroupId: null,
         hubTab: 'overview',
       }
-  );
-  const [hotelViewState, setHotelViewState] = useState<HotelViewState>(
-    () =>
-      storedUiState.hotelViewState || {
+    );
+    setHotelViewState(
+      storedUi.hotelViewState || {
         budgetFilterOnly: true,
         tierFilter: 'all',
         sortBy: 'price-asc',
       }
-  );
-  const [transportViewState, setTransportViewState] = useState<TransportViewState>(
-    () =>
-      storedUiState.transportViewState || {
+    );
+    setTransportViewState(
+      storedUi.transportViewState || {
         budgetFilterOnly: true,
         typeFilter: 'All',
       }
-  );
-  const [photoAssistantState, setPhotoAssistantState] = useState<PhotoAssistantViewState>(
-    () =>
-      storedUiState.photoAssistantState || {
-        locationInput:
-          storedPlanState.plan?.destination ||
-          trips[0]?.destination ||
-          'Higashiyama, Kyoto',
+    );
+    setPhotoAssistantState(
+      storedUi.photoAssistantState || {
+        locationInput: storedPlan.plan?.destination || 'Higashiyama, Kyoto',
         landmarkFocus: '',
         lightingMood: 'Golden Hour (Sunrise / Sunset)',
         partySize: 2,
         activeCategory: 'All',
-        targetTripId: storedPlanState.plan
-          ? '__active_plan__'
-          : trips[0]?.id || '',
+        targetTripId: storedPlan.plan ? '__active_plan__' : '',
         guide: null,
       }
-  );
+    );
+  }, [verifiedUid]);
 
+  // 3. Load Supabase Profile, migrate legacy localStorage trips once, and sync trips & invites
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.trips, JSON.stringify(trips));
-    } catch {
-      // Ignore storage quota errors
+    if (!authReady || !supabaseUser || !isUserVerified || isPasswordRecovery) {
+      return;
     }
-  }, [trips]);
 
+    let cancelled = false;
+    setSyncError(null);
+    const userEmail = supabaseUser.email || '';
+
+    const refreshTripsAndInvites = async () => {
+      const [loadedTrips, invites] = await Promise.all([
+        fetchUserTripsFromSupabase(),
+        fetchInvitationsFromSupabase(userEmail, supabaseUser.id),
+      ]);
+      if (!cancelled) {
+        setTrips(loadedTrips);
+        setIncomingInvitations(invites.incoming);
+        setSentInvitations(invites.sent);
+      }
+    };
+
+    const bootstrapUserData = async () => {
+      try {
+        const loadedProfile = await ensureSupabaseUserProfile(supabaseUser);
+        if (cancelled) return;
+        setProfile(loadedProfile);
+        setPlannerDraft((prev) =>
+          prev.startingLocation === DEFAULT_PROFILE.homeCity && loadedProfile.homeCity
+            ? { ...prev, startingLocation: loadedProfile.homeCity }
+            : prev
+        );
+
+        await migrateLegacyLocalTripsToSupabase({
+          uid: supabaseUser.id,
+          name: loadedProfile.name,
+          email: userEmail,
+        });
+
+        await refreshTripsAndInvites();
+      } catch (err) {
+        if (!cancelled) {
+          setSyncError(getFriendlySyncError(err));
+        }
+      }
+    };
+
+    void bootstrapUserData();
+
+    const channel = supabase
+      ?.channel(`collab-sync-${supabaseUser.id}`)
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'trips' },
+        () => {
+          void fetchUserTripsFromSupabase()
+            .then((nextTrips) => {
+              if (!cancelled) setTrips(nextTrips);
+            })
+            .catch(() => {});
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'trip_collaborators' },
+        () => {
+          void fetchUserTripsFromSupabase()
+            .then((nextTrips) => {
+              if (!cancelled) setTrips(nextTrips);
+            })
+            .catch(() => {});
+        }
+      )
+      .on(
+        'postgres_changes',
+        { event: '*', schema: 'public', table: 'trip_invitations' },
+        () => {
+          void fetchInvitationsFromSupabase(userEmail, supabaseUser.id)
+            .then((invites) => {
+              if (!cancelled) {
+                setIncomingInvitations(invites.incoming);
+                setSentInvitations(invites.sent);
+              }
+            })
+            .catch(() => {});
+        }
+      )
+      .subscribe();
+
+    return () => {
+      cancelled = true;
+      if (channel && supabase) {
+        void supabase.removeChannel(channel);
+      }
+    };
+  }, [authReady, supabaseUser, isUserVerified, isPasswordRecovery, verificationTick]);
+
+  // 4. Persist demo groups & per-UID draft caches cleanly
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.groups, JSON.stringify(groups));
-    } catch {
-      // Ignore storage quota errors
-    }
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(DEMO_GROUPS_STORAGE_KEY, JSON.stringify(groups));
+      } catch {
+        // Ignore storage quota errors
+      }
+    }, 280);
+    return () => window.clearTimeout(timer);
   }, [groups]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.profile, JSON.stringify(profile));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [profile]);
+    if (!verifiedUid) return;
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(
+          userStorageKey(verifiedUid, 'draft'),
+          JSON.stringify(plannerDraft)
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [verifiedUid, plannerDraft]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.plannerDraft, JSON.stringify(plannerDraft));
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [plannerDraft]);
+    if (!verifiedUid) return;
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(
+          userStorageKey(verifiedUid, 'plan'),
+          JSON.stringify({
+            plan: generatedPlan,
+            isSaved: isGeneratedPlanSaved,
+            lastSavedTripId,
+          } satisfies StoredGeneratedPlanState)
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+    }, 280);
+    return () => window.clearTimeout(timer);
+  }, [verifiedUid, generatedPlan, isGeneratedPlanSaved, lastSavedTripId]);
 
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        STORAGE_KEYS.generatedPlan,
-        JSON.stringify({
-          plan: generatedPlan,
-          isSaved: isGeneratedPlanSaved,
-          lastSavedTripId,
-        } satisfies StoredGeneratedPlanState)
-      );
-    } catch {
-      // Ignore storage quota errors
-    }
-  }, [generatedPlan, isGeneratedPlanSaved, lastSavedTripId]);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        STORAGE_KEYS.uiState,
-        JSON.stringify({
-          currentPage,
-          selectedTripId,
-          quickLauncherState,
-          exploreViewState,
-          tripsViewState,
-          groupsViewState,
-          hotelViewState,
-          transportViewState,
-          photoAssistantState,
-        })
-      );
-    } catch {
-      // Ignore storage quota errors
-    }
+    if (!verifiedUid) return;
+    const timer = window.setTimeout(() => {
+      try {
+        localStorage.setItem(
+          userStorageKey(verifiedUid, 'ui'),
+          JSON.stringify({
+            currentPage,
+            selectedTripId,
+            quickLauncherState,
+            exploreViewState,
+            tripsViewState,
+            groupsViewState,
+            hotelViewState,
+            transportViewState,
+            photoAssistantState,
+          })
+        );
+      } catch {
+        // Ignore storage quota errors
+      }
+    }, 280);
+    return () => window.clearTimeout(timer);
   }, [
+    verifiedUid,
     currentPage,
     selectedTripId,
     quickLauncherState,
@@ -329,6 +574,79 @@ export default function App() {
     transportViewState,
     photoAssistantState,
   ]);
+
+  // Auth loading / sign-in / password-recovery / email-verification gates
+  if (!authReady) {
+    return (
+      <div className="min-h-screen bg-[#FBF6EE] text-[#1F1815] flex items-center justify-center p-6">
+        <div className="tm-card rounded-2xl p-8 flex flex-col items-center gap-3 text-center">
+          <div className="w-11 h-11 rounded-2xl bg-[#FCE5D2] border border-[#F3C5A2] text-[#B84A27] flex items-center justify-center">
+            <Compass className="w-5 h-5" />
+          </div>
+          <div className="flex items-center gap-2 text-sm font-semibold text-[#4A3F39]">
+            <Loader2 className="w-4 h-4 animate-spin text-[#B84A27]" />
+            <span>Loading TRAVELMATE AI workspace...</span>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!supabaseUser) {
+    return <AuthPage />;
+  }
+
+  if (isPasswordRecovery) {
+    return (
+      <AuthPage
+        isPasswordRecovery
+        onPasswordRecoveryComplete={async () => {
+          setIsPasswordRecovery(false);
+          if (supabase) {
+            const { data } = await supabase.auth.getUser();
+            setSupabaseUser(data.user ?? null);
+          }
+          setVerificationTick((v) => v + 1);
+        }}
+      />
+    );
+  }
+
+  if (!isUserVerified) {
+    return (
+      <AuthPage
+        pendingVerificationUser={supabaseUser}
+        onVerificationConfirmed={async () => {
+          if (supabase) {
+            const { data } = await supabase.auth.getUser();
+            setSupabaseUser(data.user ?? null);
+          }
+          setVerificationTick((v) => v + 1);
+        }}
+      />
+    );
+  }
+
+  const metaFullName =
+    typeof supabaseUser.user_metadata?.full_name === 'string'
+      ? supabaseUser.user_metadata.full_name
+      : '';
+
+  const currentActorInfo = {
+    uid: supabaseUser.id,
+    name: profile.name || metaFullName || 'Traveler',
+    email: supabaseUser.email || '',
+  };
+
+  const getMyTripRole = (trip: SavedTrip): CollaboratorRole =>
+    trip.roles?.[supabaseUser.id] ||
+    (trip.ownerId === supabaseUser.id ? 'owner' : 'viewer');
+
+  const handleSignOut = async () => {
+    if (supabase) {
+      await supabase.auth.signOut();
+    }
+  };
 
   const navigate = (page: NavPage) => {
     if (page === 'trips' && currentPage === 'trips') {
@@ -358,7 +676,7 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
-  const handleSavePoseToTrip = (tripId: string, pose: SavedPhotographyPose) => {
+  const handleSavePoseToTrip = async (tripId: string, pose: SavedPhotographyPose) => {
     if (tripId === '__active_plan__') {
       setGeneratedPlan((prev) =>
         prev
@@ -369,40 +687,59 @@ export default function App() {
           : prev
       );
       if (lastSavedTripId) {
-        setTrips((prev) =>
-          prev.map((t) =>
-            t.id === lastSavedTripId
-              ? { ...t, savedPoses: [pose, ...(t.savedPoses || [])] }
-              : t
-          )
-        );
+        const linkedTrip = trips.find((t) => t.id === lastSavedTripId);
+        if (linkedTrip) {
+          const role = getMyTripRole(linkedTrip);
+          if (role === 'owner' || role === 'editor') {
+            try {
+              const updated = await updateTripInSupabase(
+                linkedTrip,
+                { savedPoses: [pose, ...(linkedTrip.savedPoses || [])] },
+                { uid: currentActorInfo.uid, name: currentActorInfo.name, role },
+                `Saved photography pose "${pose.title}"`
+              );
+              setTrips((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+            } catch (err) {
+              setSyncError(getFriendlySyncError(err));
+            }
+          }
+        }
       }
       return;
     }
 
-    setTrips((prev) =>
-      prev.map((t) =>
-        t.id === tripId
-          ? {
-              ...t,
-              savedPoses: [pose, ...(t.savedPoses || [])],
-            }
-          : t
-      )
-    );
-    if (lastSavedTripId === tripId) {
-      setGeneratedPlan((prev) =>
-        prev
-          ? {
-              ...prev,
-              savedPoses: [pose, ...(prev.savedPoses || [])],
-            }
-          : prev
+    const targetTrip = trips.find((t) => t.id === tripId);
+    if (!targetTrip) return;
+    const role = getMyTripRole(targetTrip);
+    if (role === 'viewer') {
+      setSyncError('Viewer accounts cannot save or edit poses on this trip.');
+      return;
+    }
+
+    try {
+      const updated = await updateTripInSupabase(
+        targetTrip,
+        { savedPoses: [pose, ...(targetTrip.savedPoses || [])] },
+        { uid: currentActorInfo.uid, name: currentActorInfo.name, role },
+        `Saved photography pose "${pose.title}"`
       );
+      setTrips((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+      if (lastSavedTripId === tripId) {
+        setGeneratedPlan((prev) =>
+          prev
+            ? {
+                ...prev,
+                savedPoses: [pose, ...(prev.savedPoses || [])],
+              }
+            : prev
+        );
+      }
+    } catch (err) {
+      setSyncError(getFriendlySyncError(err));
     }
   };
 
-  const handleRemoveSavedPose = (tripId: string, poseId: string) => {
+  const handleRemoveSavedPose = async (tripId: string, poseId: string) => {
     if (tripId === '__active_plan__') {
       setGeneratedPlan((prev) =>
         prev
@@ -413,39 +750,58 @@ export default function App() {
           : prev
       );
       if (lastSavedTripId) {
-        setTrips((prev) =>
-          prev.map((t) =>
-            t.id === lastSavedTripId
-              ? {
-                  ...t,
-                  savedPoses: (t.savedPoses || []).filter((p) => p.id !== poseId),
-                }
-              : t
-          )
-        );
+        const linkedTrip = trips.find((t) => t.id === lastSavedTripId);
+        if (linkedTrip) {
+          const role = getMyTripRole(linkedTrip);
+          if (role === 'owner' || role === 'editor') {
+            try {
+              const updated = await updateTripInSupabase(
+                linkedTrip,
+                {
+                  savedPoses: (linkedTrip.savedPoses || []).filter(
+                    (p) => p.id !== poseId
+                  ),
+                },
+                { uid: currentActorInfo.uid, name: currentActorInfo.name, role },
+                'Removed saved photography pose'
+              );
+              setTrips((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+            } catch (err) {
+              setSyncError(getFriendlySyncError(err));
+            }
+          }
+        }
       }
       return;
     }
 
-    setTrips((prev) =>
-      prev.map((t) =>
-        t.id === tripId
-          ? {
-              ...t,
-              savedPoses: (t.savedPoses || []).filter((p) => p.id !== poseId),
-            }
-          : t
-      )
-    );
-    if (lastSavedTripId === tripId) {
-      setGeneratedPlan((prev) =>
-        prev
-          ? {
-              ...prev,
-              savedPoses: (prev.savedPoses || []).filter((p) => p.id !== poseId),
-            }
-          : prev
+    const targetTrip = trips.find((t) => t.id === tripId);
+    if (!targetTrip) return;
+    const role = getMyTripRole(targetTrip);
+    if (role === 'viewer') return;
+
+    try {
+      const updated = await updateTripInSupabase(
+        targetTrip,
+        {
+          savedPoses: (targetTrip.savedPoses || []).filter((p) => p.id !== poseId),
+        },
+        { uid: currentActorInfo.uid, name: currentActorInfo.name, role },
+        'Removed saved photography pose'
       );
+      setTrips((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+      if (lastSavedTripId === tripId) {
+        setGeneratedPlan((prev) =>
+          prev
+            ? {
+                ...prev,
+                savedPoses: (prev.savedPoses || []).filter((p) => p.id !== poseId),
+              }
+            : prev
+        );
+      }
+    } catch (err) {
+      setSyncError(getFriendlySyncError(err));
     }
   };
 
@@ -539,117 +895,74 @@ export default function App() {
     navigate('plan');
   };
 
-  const handleSaveTrip = (plan: TravelPlanResult) => {
-    const newTripId = `trip-${Date.now()}`;
-    const newTrip: SavedTrip = {
-      ...plan,
-      id: newTripId,
-      status: 'Upcoming',
-      image: pickImageForDestination(plan.destination),
-      createdAt: new Date().toISOString().slice(0, 10),
-      checklist: [
-        { id: `chk-${Date.now()}-1`, label: `Confirm ${plan.transportation} booking`, done: false },
-        { id: `chk-${Date.now()}-2`, label: 'Reserve preferred accommodation', done: false },
-        { id: `chk-${Date.now()}-3`, label: 'Download offline local transit maps', done: false },
-      ],
-    };
-    setTrips((prev) => [newTrip, ...prev]);
-    setLastSavedTripId(newTripId);
+  const handleSaveTrip = async (plan: TravelPlanResult): Promise<SavedTrip | null> => {
+    setSyncError(null);
+    try {
+      const created = await createTripInSupabase(
+        currentActorInfo,
+        plan,
+        pickImageForDestination(plan.destination),
+        {
+          selectedHotelName: plannerDraft.selectedHotelName,
+          selectedHotelNightlyRate: plannerDraft.selectedHotelNightlyRate,
+          selectedHotelRoomType: plannerDraft.selectedHotelRoomType,
+          selectedTransportLabel: plannerDraft.selectedTransportLabel,
+          selectedTransportFarePerPerson: plannerDraft.selectedTransportFarePerPerson,
+        }
+      );
+      setTrips((prev) => [created, ...prev.filter((t) => t.id !== created.id)]);
+      setLastSavedTripId(created.id);
+      setIsGeneratedPlanSaved(true);
+      return created;
+    } catch (err) {
+      setSyncError(getFriendlySyncError(err));
+      return null;
+    }
   };
 
-  const handleCreateGroupFromPlan = (plan: TravelPlanResult) => {
-    const initials = profile.name
-      .split(' ')
-      .map((s) => s[0])
-      .join('')
-      .toUpperCase()
-      .slice(0, 2);
+  const handleCreateGroupFromPlan = async (plan: TravelPlanResult) => {
+    let targetTripId =
+      'id' in plan && typeof (plan as SavedTrip).id === 'string'
+        ? (plan as SavedTrip).id
+        : lastSavedTripId;
 
-    const sharedStops: GroupItineraryStop[] = plan.days.slice(0, 4).map((d, idx) => ({
-      id: `gi-${Date.now()}-${idx}`,
-      dayNumber: d.dayNumber,
-      timeRange: d.slots[0]?.timeRange || '09:30 – 12:30',
-      title: d.slots[0]?.title || d.theme,
-      location: d.slots[0]?.location || plan.destination,
-      addedBy: profile.name,
-    }));
+    if (!targetTripId) {
+      const created = await handleSaveTrip(plan);
+      if (!created) return;
+      targetTripId = created.id;
+    }
 
-    const newGroup: TravelGroup = {
-      id: `grp-${Date.now()}`,
-      inviteCode: groupCollaborationService.generateInviteCode(plan.destination),
-      name: plan.title,
-      destination: plan.destination,
-      startingCity: plan.startingLocation,
-      dates: `${plan.startDate} (${plan.durationDays} days)`,
-      durationDays: plan.durationDays,
-      budgetPerPerson: Math.round(plan.estimatedTotalCost / Math.max(plan.travelers, 1)),
-      transportation: plan.transportation,
-      spotsTotal: Math.max(plan.travelers + 2, 4),
-      spotsFilled: 1,
-      organizer: profile.name,
-      organizerInitials: initials || 'TM',
-      vibe: `${plan.transportation} · Budget-Aligned Itinerary`,
-      description: plan.summary,
-      image: pickImageForDestination(plan.destination),
-      joined: true,
-      isUserLocationShared: true,
-      members: [
-        {
-          id: `mem-${Date.now()}`,
-          name: profile.name,
-          initials: initials || 'TM',
-          role: 'Organizer',
-          locationSharingEnabled: true,
-          lastCheckIn: `${plan.destination} Arrival Hub`,
-          lastUpdated: 'Just now (sample)',
-          mapX: 50,
-          mapY: 48,
-          lat: 38.7223,
-          lng: -9.1393,
-        },
-      ],
-      sharedItinerary: sharedStops,
-      photos: [
-        {
-          id: `ph-${Date.now()}`,
-          imageUrl: pickImageForDestination(plan.destination),
-          caption: `${plan.destination} trip inspiration cover`,
-          uploadedBy: profile.name,
-          dayLabel: 'Day 1',
-          uploadedAt: 'Today',
-          isSimulatedSample: true,
-        },
-      ],
-      sharedExpenses: [
-        {
-          id: `exp-${Date.now()}`,
-          item: 'Estimated Lodging Deposit',
-          totalCost: Math.round(plan.budgetBreakdown.accommodation * 0.5),
-          paidBy: profile.name,
-        },
-      ],
-    };
-    setGroups((prev) => [newGroup, ...prev]);
     setGroupsViewState((prev) => ({
       ...prev,
-      selectedGroupId: newGroup.id,
-      hubTab: 'overview',
+      mode: 'collab',
+      selectedCollabTripId: targetTripId,
     }));
     navigate('groups');
   };
 
-  const handleToggleSaveDestination = (id: string) => {
-    setProfile((prev) => {
-      const exists = prev.savedDestinationIds.includes(id);
-      return {
-        ...prev,
-        savedDestinationIds: exists
-          ? prev.savedDestinationIds.filter((item) => item !== id)
-          : [...prev.savedDestinationIds, id],
-      };
-    });
+  const handleUpdateProfile = async (updated: UserProfile) => {
+    setSyncError(null);
+    await saveSupabaseUserProfile(supabaseUser, updated);
+    setProfile(updated);
   };
 
+  const handleToggleSaveDestination = async (id: string) => {
+    const exists = profile.savedDestinationIds.includes(id);
+    const nextProfile: UserProfile = {
+      ...profile,
+      savedDestinationIds: exists
+        ? profile.savedDestinationIds.filter((item) => item !== id)
+        : [...profile.savedDestinationIds, id],
+    };
+    setProfile(nextProfile);
+    try {
+      await saveSupabaseUserProfile(supabaseUser, nextProfile);
+    } catch (err) {
+      setSyncError(getFriendlySyncError(err));
+    }
+  };
+
+  // Sample Demo Group Handlers
   const getUserInitials = () =>
     profile.name
       .split(' ')
@@ -707,7 +1020,7 @@ export default function App() {
     if (!match) {
       return {
         ok: false,
-        error: `No group found for invitation code "${normalized}". Try TM-AMA-7410 or TM-UBD-5298.`,
+        error: `No demo group found for code "${normalized}". Try TM-AMA-7410 or TM-UBD-5298.`,
       };
     }
 
@@ -908,14 +1221,206 @@ export default function App() {
     );
   };
 
+  const refreshCollaborativeWorkspace = async () => {
+    const [nextTrips, nextInvites] = await Promise.all([
+      fetchUserTripsFromSupabase(),
+      fetchInvitationsFromSupabase(currentActorInfo.email, currentActorInfo.uid),
+    ]);
+    setTrips(nextTrips);
+    setIncomingInvitations(nextInvites.incoming);
+    setSentInvitations(nextInvites.sent);
+  };
+
+  const handleUpdateTripDetails = async (
+    trip: SavedTrip,
+    updates: Record<string, unknown>,
+    editSummary: string
+  ) => {
+    const role = getMyTripRole(trip);
+    if (role === 'viewer') {
+      const msg = 'Viewer accounts have read-only access and cannot modify shared trips.';
+      setSyncError(msg);
+      throw new Error(msg);
+    }
+    try {
+      const updated = await updateTripInSupabase(
+        trip,
+        updates as Partial<SavedTrip>,
+        { uid: currentActorInfo.uid, name: currentActorInfo.name, role },
+        editSummary
+      );
+      setTrips((prev) => prev.map((t) => (t.id === updated.id ? updated : t)));
+    } catch (err) {
+      const friendly = getFriendlySyncError(err);
+      setSyncError(friendly);
+      void refreshCollaborativeWorkspace().catch(() => {});
+      throw err instanceof Error ? err : new Error(friendly);
+    }
+  };
+
+  const handleInviteFriend = async (
+    trip: SavedTrip,
+    friendEmail: string,
+    role: 'editor' | 'viewer'
+  ): Promise<{ ok: boolean; message: string }> => {
+    setSyncError(null);
+    const res = await sendTripInvitationInSupabase({
+      trip,
+      inviter: currentActorInfo,
+      friendEmail,
+      role,
+    });
+    if (res.ok && res.invitation) {
+      setSentInvitations((prev) => [
+        res.invitation!,
+        ...prev.filter((inv) => inv.id !== res.invitation!.id),
+      ]);
+    }
+    return { ok: res.ok, message: res.message };
+  };
+
+  const handleAcceptInvitation = async (invite: TripInvitation) => {
+    setSyncError(null);
+    try {
+      await acceptTripInvitationInSupabase(invite.id, currentActorInfo.name);
+      await refreshCollaborativeWorkspace();
+      setSelectedTripId(invite.tripId);
+    } catch (err) {
+      const msg = getFriendlySyncError(err);
+      setSyncError(msg);
+      void refreshCollaborativeWorkspace().catch(() => {});
+      throw err instanceof Error ? err : new Error(msg);
+    }
+  };
+
+  const handleRejectInvitation = async (inviteId: string) => {
+    setSyncError(null);
+    try {
+      await rejectTripInvitationInSupabase(inviteId);
+      setIncomingInvitations((prev) =>
+        prev.map((inv) =>
+          inv.id === inviteId ? { ...inv, status: 'rejected' } : inv
+        )
+      );
+    } catch (err) {
+      const msg = getFriendlySyncError(err);
+      setSyncError(msg);
+      void refreshCollaborativeWorkspace().catch(() => {});
+      throw err instanceof Error ? err : new Error(msg);
+    }
+  };
+
+  const handleRevokeInvitation = async (inviteId: string) => {
+    setSyncError(null);
+    try {
+      await revokeTripInvitationInSupabase(inviteId);
+      setSentInvitations((prev) =>
+        prev.map((inv) =>
+          inv.id === inviteId ? { ...inv, status: 'revoked' } : inv
+        )
+      );
+    } catch (err) {
+      setSyncError(getFriendlySyncError(err));
+      void refreshCollaborativeWorkspace().catch(() => {});
+    }
+  };
+
+  const handleChangeCollaboratorRole = async (
+    trip: SavedTrip,
+    targetUid: string,
+    role: 'editor' | 'viewer'
+  ) => {
+    setSyncError(null);
+    try {
+      await updateCollaboratorRoleInSupabase(trip, targetUid, role, {
+        uid: currentActorInfo.uid,
+        name: currentActorInfo.name,
+      });
+      await refreshCollaborativeWorkspace();
+    } catch (err) {
+      setSyncError(getFriendlySyncError(err));
+      void refreshCollaborativeWorkspace().catch(() => {});
+    }
+  };
+
+  const handleRemoveCollaborator = async (trip: SavedTrip, targetUid: string) => {
+    setSyncError(null);
+    try {
+      await removeCollaboratorFromSupabase(trip, targetUid, {
+        uid: currentActorInfo.uid,
+        name: currentActorInfo.name,
+      });
+      await refreshCollaborativeWorkspace();
+    } catch (err) {
+      setSyncError(getFriendlySyncError(err));
+      void refreshCollaborativeWorkspace().catch(() => {});
+    }
+  };
+
+  const handleLeaveTrip = async (trip: SavedTrip) => {
+    setSyncError(null);
+    try {
+      await leaveCollaborativeTripInSupabase(trip, {
+        uid: currentActorInfo.uid,
+        name: currentActorInfo.name,
+      });
+      setTrips((prev) => prev.filter((t) => t.id !== trip.id));
+      if (selectedTripId === trip.id) {
+        setSelectedTripId(null);
+      }
+      setGroupsViewState((prev) =>
+        prev.selectedCollabTripId === trip.id
+          ? { ...prev, selectedCollabTripId: null }
+          : prev
+      );
+    } catch (err) {
+      setSyncError(getFriendlySyncError(err));
+    }
+  };
+
   const upcomingTrips = trips.filter((t) => t.status === 'Upcoming');
   const savedDestinations = SAMPLE_DESTINATIONS.filter((d) =>
     profile.savedDestinationIds.includes(d.id)
   );
+  const pendingInviteCount = incomingInvitations.filter(
+    (inv) => inv.status === 'pending'
+  ).length;
+  const sharedTripsCount = trips.filter(
+    (t) => (t.collaborators?.length || 1) > 1
+  ).length;
 
   return (
-    <div className="min-h-screen flex flex-col bg-[#FAF7F2] text-[#0F172A]">
-      <Navbar currentPage={currentPage} onNavigate={navigate} />
+    <div className="min-h-screen flex flex-col bg-[#FBF6EE] text-[#1F1815]">
+      <Navbar
+        currentPage={currentPage}
+        onNavigate={navigate}
+        userName={profile.name}
+        userEmail={supabaseUser.email || undefined}
+        pendingInviteCount={pendingInviteCount}
+        onSignOut={() => void handleSignOut()}
+      />
+
+      {syncError && (
+        <div className="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 pt-4">
+          <div
+            role="alert"
+            className="p-3.5 rounded-xl bg-[#FEF2F2] border border-[#FECACA] text-xs sm:text-sm text-[#991B1B] flex items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0" />
+              <span>{syncError}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setSyncError(null)}
+              aria-label="Dismiss error"
+              className="p-1 rounded-lg hover:bg-[#FEE2E2] cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+        </div>
+      )}
 
       <main className="flex-1 pb-12">
         {currentPage === 'home' && (
@@ -929,7 +1434,7 @@ export default function App() {
             onUpdateQuickLauncher={(patch) =>
               setQuickLauncherState((prev) => ({ ...prev, ...patch }))
             }
-            onToggleSaveDestination={handleToggleSaveDestination}
+            onToggleSaveDestination={(id) => void handleToggleSaveDestination(id)}
             onNavigate={navigate}
             onStartPlanning={handleStartPlanning}
             onOpenTrip={(tripId) => {
@@ -959,15 +1464,16 @@ export default function App() {
               }
             }}
             onSaveTrip={(plan) => {
-              handleSaveTrip(plan);
-              setIsGeneratedPlanSaved(true);
+              void handleSaveTrip(plan);
             }}
-            onCreateGroupFromPlan={handleCreateGroupFromPlan}
+            onCreateGroupFromPlan={(plan) => {
+              void handleCreateGroupFromPlan(plan);
+            }}
             onOpenPhotoAssistant={(destination) =>
               openPhotoAssistant(destination, '__active_plan__')
             }
             onRemoveSavedPose={(poseId) =>
-              handleRemoveSavedPose('__active_plan__', poseId)
+              void handleRemoveSavedPose('__active_plan__', poseId)
             }
             onNavigate={navigate}
           />
@@ -1001,58 +1507,108 @@ export default function App() {
           <MyTripsPage
             trips={trips}
             selectedTripId={selectedTripId}
+            currentUid={supabaseUser.id}
+            sentInvitations={sentInvitations}
             viewState={tripsViewState}
             onUpdateViewState={(patch) =>
               setTripsViewState((prev) => ({ ...prev, ...patch }))
             }
             onSelectTrip={setSelectedTripId}
-            onUpdateTripStatus={(id, status) =>
-              setTrips((prev) =>
-                prev.map((t) => (t.id === id ? { ...t, status } : t))
+            onUpdateTripStatus={(id, status) => {
+              const target = trips.find((t) => t.id === id);
+              if (!target) return;
+              const role = getMyTripRole(target);
+              if (role === 'viewer') return;
+              void updateTripInSupabase(
+                target,
+                { status },
+                { uid: currentActorInfo.uid, name: currentActorInfo.name, role },
+                `Changed trip status to ${status}`
               )
-            }
-            onToggleChecklistItem={(tripId, itemId) =>
-              setTrips((prev) =>
-                prev.map((t) =>
-                  t.id === tripId
-                    ? {
-                        ...t,
-                        checklist: t.checklist.map((c) =>
-                          c.id === itemId ? { ...c, done: !c.done } : c
-                        ),
-                      }
-                    : t
+                .then((updated) =>
+                  setTrips((prev) =>
+                    prev.map((t) => (t.id === updated.id ? updated : t))
+                  )
                 )
+                .catch((err) => setSyncError(getFriendlySyncError(err)));
+            }}
+            onToggleChecklistItem={(tripId, itemId) => {
+              const target = trips.find((t) => t.id === tripId);
+              if (!target) return;
+              const role = getMyTripRole(target);
+              if (role === 'viewer') return;
+              const nextChecklist = target.checklist.map((c) =>
+                c.id === itemId ? { ...c, done: !c.done } : c
+              );
+              void updateTripInSupabase(
+                target,
+                { checklist: nextChecklist },
+                { uid: currentActorInfo.uid, name: currentActorInfo.name, role },
+                'Updated preparation checklist'
               )
-            }
-            onAddChecklistItem={(tripId, label) =>
-              setTrips((prev) =>
-                prev.map((t) =>
-                  t.id === tripId
-                    ? {
-                        ...t,
-                        checklist: [
-                          ...t.checklist,
-                          { id: `chk-${Date.now()}`, label, done: false },
-                        ],
-                      }
-                    : t
+                .then((updated) =>
+                  setTrips((prev) =>
+                    prev.map((t) => (t.id === updated.id ? updated : t))
+                  )
                 )
+                .catch((err) => setSyncError(getFriendlySyncError(err)));
+            }}
+            onAddChecklistItem={(tripId, label) => {
+              const target = trips.find((t) => t.id === tripId);
+              if (!target) return;
+              const role = getMyTripRole(target);
+              if (role === 'viewer') return;
+              const nextChecklist = [
+                ...target.checklist,
+                { id: `chk-${Date.now()}`, label, done: false },
+              ];
+              void updateTripInSupabase(
+                target,
+                { checklist: nextChecklist },
+                { uid: currentActorInfo.uid, name: currentActorInfo.name, role },
+                `Added checklist task "${label}"`
               )
-            }
+                .then((updated) =>
+                  setTrips((prev) =>
+                    prev.map((t) => (t.id === updated.id ? updated : t))
+                  )
+                )
+                .catch((err) => setSyncError(getFriendlySyncError(err)));
+            }}
             onDeleteTrip={(id) => {
-              setTrips((prev) => prev.filter((t) => t.id !== id));
-              if (lastSavedTripId === id) {
-                setIsGeneratedPlanSaved(false);
-                setLastSavedTripId(null);
-              }
+              const target = trips.find((t) => t.id === id);
+              if (target && getMyTripRole(target) !== 'owner') return;
+              void deleteTripInSupabase(id)
+                .then(() => {
+                  setTrips((prev) => prev.filter((t) => t.id !== id));
+                  if (lastSavedTripId === id) {
+                    setIsGeneratedPlanSaved(false);
+                    setLastSavedTripId(null);
+                  }
+                })
+                .catch((err) => setSyncError(getFriendlySyncError(err)));
             }}
             onPlanNewTrip={() => handleStartPlanning()}
-            onCreateGroupFromTrip={handleCreateGroupFromPlan}
+            onCreateGroupFromTrip={(trip) => {
+              setGroupsViewState((prev) => ({
+                ...prev,
+                mode: 'collab',
+                selectedCollabTripId: trip.id,
+              }));
+              navigate('groups');
+            }}
             onOpenPhotoAssistant={(trip) =>
               openPhotoAssistant(trip.destination, trip.id)
             }
-            onRemoveSavedPose={handleRemoveSavedPose}
+            onRemoveSavedPose={(tripId, poseId) =>
+              void handleRemoveSavedPose(tripId, poseId)
+            }
+            onInviteFriend={handleInviteFriend}
+            onChangeCollaboratorRole={handleChangeCollaboratorRole}
+            onRemoveCollaborator={handleRemoveCollaborator}
+            onRevokeInvitation={handleRevokeInvitation}
+            onLeaveTrip={handleLeaveTrip}
+            onUpdateTripDetails={handleUpdateTripDetails}
           />
         )}
 
@@ -1065,7 +1621,7 @@ export default function App() {
             onUpdateViewState={(patch) =>
               setExploreViewState((prev) => ({ ...prev, ...patch }))
             }
-            onToggleSaveDestination={handleToggleSaveDestination}
+            onToggleSaveDestination={(id) => void handleToggleSaveDestination(id)}
             onPlanDestination={(d) =>
               handleStartPlanning({
                 destination: `${d.name}, ${d.country}`,
@@ -1077,7 +1633,7 @@ export default function App() {
             onPlanExperience={(exp) =>
               handleStartPlanning({
                 destination: exp.location,
-                budgetPerPerson: Math.max(exp.pricePerPerson * 8, 900),
+                budgetPerPerson: Math.max(exp.pricePerPerson * 6, 30000),
               })
             }
             onOpenPhotoAssistant={(location) => openPhotoAssistant(location)}
@@ -1092,8 +1648,12 @@ export default function App() {
             }
             trips={trips}
             generatedPlan={generatedPlan}
-            onSavePoseToTrip={handleSavePoseToTrip}
-            onRemoveSavedPose={handleRemoveSavedPose}
+            onSavePoseToTrip={(tripId, pose) =>
+              void handleSavePoseToTrip(tripId, pose)
+            }
+            onRemoveSavedPose={(tripId, poseId) =>
+              void handleRemoveSavedPose(tripId, poseId)
+            }
             onOpenTrip={(tripId) => {
               setSelectedTripId(tripId);
               setCurrentPage('trips');
@@ -1106,6 +1666,24 @@ export default function App() {
           <TravelGroupsPage
             groups={groups}
             userName={profile.name}
+            currentUid={supabaseUser.id}
+            trips={trips}
+            incomingInvitations={incomingInvitations}
+            sentInvitations={sentInvitations}
+            onAcceptInvitation={handleAcceptInvitation}
+            onRejectInvitation={handleRejectInvitation}
+            onInviteFriend={handleInviteFriend}
+            onChangeCollaboratorRole={handleChangeCollaboratorRole}
+            onRemoveCollaborator={handleRemoveCollaborator}
+            onRevokeInvitation={handleRevokeInvitation}
+            onLeaveTrip={handleLeaveTrip}
+            onUpdateTripDetails={handleUpdateTripDetails}
+            onOpenTripInMyTrips={(tripId) => {
+              setSelectedTripId(tripId);
+              setCurrentPage('trips');
+              window.scrollTo({ top: 0, behavior: 'smooth' });
+            }}
+            onPlanNewTrip={() => handleStartPlanning()}
             viewState={groupsViewState}
             onUpdateViewState={(patch) =>
               setGroupsViewState((prev) => ({ ...prev, ...patch }))
@@ -1125,11 +1703,12 @@ export default function App() {
         {currentPage === 'profile' && (
           <ProfilePage
             profile={profile}
+            userEmail={supabaseUser.email || undefined}
             savedDestinations={savedDestinations}
             tripCount={trips.length}
-            joinedGroupsCount={groups.filter((g) => g.joined).length}
-            onUpdateProfile={setProfile}
-            onRemoveSavedDestination={handleToggleSaveDestination}
+            joinedGroupsCount={sharedTripsCount + groups.filter((g) => g.joined).length}
+            onUpdateProfile={handleUpdateProfile}
+            onRemoveSavedDestination={(id) => void handleToggleSaveDestination(id)}
             onPlanDestination={(d) =>
               handleStartPlanning({
                 destination: `${d.name}, ${d.country}`,
@@ -1138,6 +1717,7 @@ export default function App() {
                 transportation: d.topTransport,
               })
             }
+            onSignOut={() => void handleSignOut()}
           />
         )}
       </main>

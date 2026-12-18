@@ -246,12 +246,67 @@ export interface TravelPlanResult {
   savedPoses?: SavedPhotographyPose[];
 }
 
+export type CollaboratorRole = 'owner' | 'editor' | 'viewer';
+
+export interface TripCollaborator {
+  uid: string;
+  name: string;
+  email: string;
+  role: CollaboratorRole;
+  addedAt: string;
+}
+
+export interface TripEditAttribution {
+  uid: string;
+  name: string;
+  role: CollaboratorRole;
+  summary: string;
+}
+
+export interface TripSharedExpense {
+  id: string;
+  item: string;
+  totalCost: number;
+  paidBy: string;
+}
+
+export interface TripInvitation {
+  id: string;
+  tripId: string;
+  tripTitle: string;
+  tripDestination: string;
+  tripDates: string;
+  inviterUid: string;
+  inviterName: string;
+  inviterEmail: string;
+  inviteeUid: string;
+  inviteeEmail: string;
+  inviteeName: string;
+  role: 'editor' | 'viewer';
+  status: 'pending' | 'accepted' | 'rejected' | 'revoked';
+  createdAtMs: number;
+  updatedAtMs: number;
+}
+
 export interface SavedTrip extends TravelPlanResult {
   id: string;
   status: 'Upcoming' | 'Draft' | 'Completed';
   image: string;
   createdAt: string;
   checklist: { id: string; label: string; done: boolean }[];
+  ownerId?: string;
+  memberUids?: string[];
+  roles?: Record<string, CollaboratorRole>;
+  collaborators?: TripCollaborator[];
+  selectedHotelName?: string | null;
+  selectedHotelNightlyRate?: number | null;
+  selectedHotelRoomType?: string | null;
+  selectedTransportLabel?: string | null;
+  selectedTransportFarePerPerson?: number | null;
+  sharedExpenses?: TripSharedExpense[];
+  sharedStops?: GroupItineraryStop[];
+  lastEditedBy?: TripEditAttribution;
+  lastEditedAtLabel?: string;
 }
 
 export interface DestinationItem {

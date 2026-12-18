@@ -74,12 +74,12 @@ export const LocationAutocomplete: React.FC<LocationAutocompleteProps> = ({
 
   return (
     <div ref={containerRef} className="relative">
-      <label htmlFor={id} className="block text-sm font-semibold text-[#0F172A] mb-2">
+      <label htmlFor={id} className="block text-sm font-semibold text-[#1F1815] mb-2">
         {label}
       </label>
 
       <div className="relative">
-        <MapPin className="w-4 h-4 text-[#2563EB] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+        <MapPin className="w-4 h-4 text-[#B84A27] absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
         <input
           id={id}
           type="text"
@@ -100,7 +100,7 @@ export const LocationAutocomplete: React.FC<LocationAutocompleteProps> = ({
           }}
           onKeyDown={handleKeyDown}
           placeholder={placeholder}
-          className="w-full pl-10 pr-4 py-3 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm sm:text-base text-[#0F172A] focus:outline-none focus:border-[#2563EB] focus:bg-white transition-colors"
+          className="w-full pl-10 pr-4 py-3 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-sm sm:text-base text-[#1F1815] focus:outline-none focus:border-[#B84A27] focus:bg-white transition-colors"
         />
       </div>
 
@@ -108,7 +108,7 @@ export const LocationAutocomplete: React.FC<LocationAutocompleteProps> = ({
         <ul
           id={`${id}-listbox`}
           role="listbox"
-          className="absolute z-30 mt-1.5 w-full bg-white border border-[#E6DFD3] rounded-xl shadow-lg overflow-hidden divide-y divide-[#F4EFE6]"
+          className="absolute z-30 mt-1.5 w-full bg-white border border-[#E7D9C6] rounded-xl shadow-[0_12px_28px_-8px_rgba(88,52,32,0.16)] overflow-hidden divide-y divide-[#F4EADC]"
         >
           {visibleMatches.map((loc, index) => {
             const active = index === highlightedIndex;
@@ -122,11 +122,11 @@ export const LocationAutocomplete: React.FC<LocationAutocompleteProps> = ({
                   onClick={() => handleSelect(loc.fullName)}
                   onMouseEnter={() => setHighlightedIndex(index)}
                   className={`w-full px-4 py-2.5 text-left flex items-center justify-between gap-3 transition-colors cursor-pointer ${
-                    active ? 'bg-[#EFF6FF] text-[#1D4ED8]' : 'hover:bg-[#FAF7F2] text-[#0F172A]'
+                    active ? 'bg-[#FFF5EB] text-[#94371A]' : 'hover:bg-[#FBF6EE] text-[#1F1815]'
                   }`}
                 >
                   <span className="text-sm font-semibold">{loc.city}</span>
-                  <span className="text-xs text-[#64748B] truncate">{loc.regionLabel}</span>
+                  <span className="text-xs text-[#73645B] truncate">{loc.regionLabel}</span>
                 </button>
               </li>
             );
@@ -136,13 +136,13 @@ export const LocationAutocomplete: React.FC<LocationAutocompleteProps> = ({
 
       {quickSuggestions && quickSuggestions.length > 0 && (
         <div className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
-          <span className="text-[#64748B]">Popular:</span>
+          <span className="text-[#73645B]">Popular:</span>
           {quickSuggestions.map((city) => (
             <button
               key={city}
               type="button"
               onClick={() => handleSelect(city)}
-              className="font-medium text-[#2563EB] hover:text-[#1D4ED8] hover:underline cursor-pointer"
+              className="font-medium text-[#B84A27] hover:text-[#94371A] hover:underline cursor-pointer"
             >
               {city.split(',')[0]}
             </button>

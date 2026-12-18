@@ -8,37 +8,37 @@ import type {
 } from '../types/travel';
 
 export const SAMPLE_LOCATIONS: SampleLocation[] = [
-  { id: 'loc-guntur', city: 'Guntur', regionLabel: 'Andhra Pradesh, India', fullName: 'Guntur, India', lat: 16.3067, lng: 80.4365, minNightlyHotelRate: 28, dailyExtrasPerPerson: 15, fareScale: 0.45 },
-  { id: 'loc-hyderabad', city: 'Hyderabad', regionLabel: 'Telangana, India', fullName: 'Hyderabad, India', lat: 17.385, lng: 78.4867, minNightlyHotelRate: 36, dailyExtrasPerPerson: 20, fareScale: 0.45 },
-  { id: 'loc-kerala', city: 'Kerala (Kochi & Munnar)', regionLabel: 'Kerala, India', fullName: 'Kerala, India', lat: 9.9312, lng: 76.2673, minNightlyHotelRate: 54, dailyExtrasPerPerson: 24, fareScale: 0.48 },
-  { id: 'loc-goa', city: 'Goa', regionLabel: 'Goa, India', fullName: 'Goa, India', lat: 15.2993, lng: 74.124, minNightlyHotelRate: 48, dailyExtrasPerPerson: 26, fareScale: 0.48 },
-  { id: 'loc-bengaluru', city: 'Bengaluru', regionLabel: 'Karnataka, India', fullName: 'Bengaluru, India', lat: 12.9716, lng: 77.5946, minNightlyHotelRate: 42, dailyExtrasPerPerson: 22, fareScale: 0.46 },
-  { id: 'loc-chennai', city: 'Chennai', regionLabel: 'Tamil Nadu, India', fullName: 'Chennai, India', lat: 13.0827, lng: 80.2707, minNightlyHotelRate: 38, dailyExtrasPerPerson: 20, fareScale: 0.45 },
-  { id: 'loc-mumbai', city: 'Mumbai', regionLabel: 'Maharashtra, India', fullName: 'Mumbai, India', lat: 19.076, lng: 72.8777, minNightlyHotelRate: 62, dailyExtrasPerPerson: 28, fareScale: 0.5 },
-  { id: 'loc-delhi', city: 'New Delhi', regionLabel: 'Delhi, India', fullName: 'New Delhi, India', lat: 28.6139, lng: 77.209, minNightlyHotelRate: 46, dailyExtrasPerPerson: 24, fareScale: 0.48 },
-  { id: 'loc-boston', city: 'Boston', regionLabel: 'Massachusetts, USA', fullName: 'Boston, MA', lat: 42.3601, lng: -71.0589, minNightlyHotelRate: 145, dailyExtrasPerPerson: 58, fareScale: 1.0 },
-  { id: 'loc-nyc', city: 'New York', regionLabel: 'New York, USA', fullName: 'New York, NY', lat: 40.7128, lng: -74.006, minNightlyHotelRate: 165, dailyExtrasPerPerson: 68, fareScale: 1.0 },
-  { id: 'loc-chicago', city: 'Chicago', regionLabel: 'Illinois, USA', fullName: 'Chicago, IL', lat: 41.8781, lng: -87.6298, minNightlyHotelRate: 128, dailyExtrasPerPerson: 54, fareScale: 0.95 },
-  { id: 'loc-sf', city: 'San Francisco', regionLabel: 'California, USA', fullName: 'San Francisco, CA', lat: 37.7749, lng: -122.4194, minNightlyHotelRate: 158, dailyExtrasPerPerson: 62, fareScale: 1.0 },
-  { id: 'loc-seattle', city: 'Seattle', regionLabel: 'Washington, USA', fullName: 'Seattle, WA', lat: 47.6062, lng: -122.3321, minNightlyHotelRate: 135, dailyExtrasPerPerson: 52, fareScale: 0.95 },
-  { id: 'loc-austin', city: 'Austin', regionLabel: 'Texas, USA', fullName: 'Austin, TX', lat: 30.2672, lng: -97.7431, minNightlyHotelRate: 112, dailyExtrasPerPerson: 46, fareScale: 0.92 },
-  { id: 'loc-toronto', city: 'Toronto', regionLabel: 'Ontario, Canada', fullName: 'Toronto, Canada', lat: 43.6532, lng: -79.3832, minNightlyHotelRate: 125, dailyExtrasPerPerson: 48, fareScale: 0.92 },
-  { id: 'loc-vancouver', city: 'Vancouver', regionLabel: 'British Columbia, Canada', fullName: 'Vancouver, Canada', lat: 49.2827, lng: -123.1207, minNightlyHotelRate: 134, dailyExtrasPerPerson: 50, fareScale: 0.95 },
-  { id: 'loc-london', city: 'London', regionLabel: 'United Kingdom', fullName: 'London, UK', lat: 51.5072, lng: -0.1276, minNightlyHotelRate: 148, dailyExtrasPerPerson: 62, fareScale: 1.0 },
-  { id: 'loc-lisbon', city: 'Lisbon', regionLabel: 'Portugal', fullName: 'Lisbon, Portugal', lat: 38.7223, lng: -9.1393, minNightlyHotelRate: 94, dailyExtrasPerPerson: 42, fareScale: 0.85 },
-  { id: 'loc-porto', city: 'Porto', regionLabel: 'Portugal', fullName: 'Porto, Portugal', lat: 41.1579, lng: -8.6291, minNightlyHotelRate: 82, dailyExtrasPerPerson: 38, fareScale: 0.82 },
-  { id: 'loc-paris', city: 'Paris', regionLabel: 'France', fullName: 'Paris, France', lat: 48.8566, lng: 2.3522, minNightlyHotelRate: 142, dailyExtrasPerPerson: 58, fareScale: 0.98 },
-  { id: 'loc-barcelona', city: 'Barcelona', regionLabel: 'Spain', fullName: 'Barcelona, Spain', lat: 41.3874, lng: 2.1686, minNightlyHotelRate: 108, dailyExtrasPerPerson: 46, fareScale: 0.88 },
-  { id: 'loc-amalfi', city: 'Amalfi Coast', regionLabel: 'Campania, Italy', fullName: 'Amalfi Coast, Italy', lat: 40.6333, lng: 14.6029, minNightlyHotelRate: 132, dailyExtrasPerPerson: 54, fareScale: 0.92 },
-  { id: 'loc-rome', city: 'Rome', regionLabel: 'Italy', fullName: 'Rome, Italy', lat: 41.9028, lng: 12.4964, minNightlyHotelRate: 112, dailyExtrasPerPerson: 48, fareScale: 0.9 },
-  { id: 'loc-zurich', city: 'Zurich', regionLabel: 'Switzerland', fullName: 'Zurich, Switzerland', lat: 47.3769, lng: 8.5417, minNightlyHotelRate: 158, dailyExtrasPerPerson: 72, fareScale: 1.05 },
-  { id: 'loc-engadin', city: 'St. Moritz & Engadin', regionLabel: 'Swiss Alps, Switzerland', fullName: 'St. Moritz & Engadin, Switzerland', lat: 46.4908, lng: 9.8355, minNightlyHotelRate: 162, dailyExtrasPerPerson: 74, fareScale: 1.05 },
-  { id: 'loc-kyoto', city: 'Kyoto', regionLabel: 'Kansai, Japan', fullName: 'Kyoto, Japan', lat: 35.0116, lng: 135.7681, minNightlyHotelRate: 104, dailyExtrasPerPerson: 48, fareScale: 0.9 },
-  { id: 'loc-tokyo', city: 'Tokyo', regionLabel: 'Kanto, Japan', fullName: 'Tokyo, Japan', lat: 35.6762, lng: 139.6503, minNightlyHotelRate: 114, dailyExtrasPerPerson: 52, fareScale: 0.92 },
-  { id: 'loc-ubud', city: 'Ubud & Sidemen', regionLabel: 'Bali, Indonesia', fullName: 'Ubud, Bali', lat: -8.5069, lng: 115.2625, minNightlyHotelRate: 44, dailyExtrasPerPerson: 26, fareScale: 0.65 },
-  { id: 'loc-singapore', city: 'Singapore', regionLabel: 'Southeast Asia', fullName: 'Singapore', lat: 1.3521, lng: 103.8198, minNightlyHotelRate: 122, dailyExtrasPerPerson: 48, fareScale: 0.85 },
-  { id: 'loc-reykjavik', city: 'Reykjavik', regionLabel: 'Iceland', fullName: 'Reykjavik, Iceland', lat: 64.1466, lng: -21.9426, minNightlyHotelRate: 154, dailyExtrasPerPerson: 68, fareScale: 1.0 },
-  { id: 'loc-sydney', city: 'Sydney', regionLabel: 'New South Wales, Australia', fullName: 'Sydney, Australia', lat: -33.8688, lng: 151.2093, minNightlyHotelRate: 132, dailyExtrasPerPerson: 54, fareScale: 0.95 },
+  { id: 'loc-guntur', city: 'Guntur', regionLabel: 'Andhra Pradesh, India', fullName: 'Guntur, India', lat: 16.3067, lng: 80.4365, minNightlyHotelRate: 1800, dailyExtrasPerPerson: 950, fareScale: 0.45 },
+  { id: 'loc-hyderabad', city: 'Hyderabad', regionLabel: 'Telangana, India', fullName: 'Hyderabad, India', lat: 17.385, lng: 78.4867, minNightlyHotelRate: 2600, dailyExtrasPerPerson: 1400, fareScale: 0.45 },
+  { id: 'loc-kerala', city: 'Kerala (Kochi & Munnar)', regionLabel: 'Kerala, India', fullName: 'Kerala, India', lat: 9.9312, lng: 76.2673, minNightlyHotelRate: 3800, dailyExtrasPerPerson: 1800, fareScale: 0.48 },
+  { id: 'loc-goa', city: 'Goa', regionLabel: 'Goa, India', fullName: 'Goa, India', lat: 15.2993, lng: 74.124, minNightlyHotelRate: 3600, dailyExtrasPerPerson: 1900, fareScale: 0.48 },
+  { id: 'loc-bengaluru', city: 'Bengaluru', regionLabel: 'Karnataka, India', fullName: 'Bengaluru, India', lat: 12.9716, lng: 77.5946, minNightlyHotelRate: 3200, dailyExtrasPerPerson: 1600, fareScale: 0.46 },
+  { id: 'loc-chennai', city: 'Chennai', regionLabel: 'Tamil Nadu, India', fullName: 'Chennai, India', lat: 13.0827, lng: 80.2707, minNightlyHotelRate: 2900, dailyExtrasPerPerson: 1500, fareScale: 0.45 },
+  { id: 'loc-mumbai', city: 'Mumbai', regionLabel: 'Maharashtra, India', fullName: 'Mumbai, India', lat: 19.076, lng: 72.8777, minNightlyHotelRate: 4600, dailyExtrasPerPerson: 2200, fareScale: 0.5 },
+  { id: 'loc-delhi', city: 'New Delhi', regionLabel: 'Delhi, India', fullName: 'New Delhi, India', lat: 28.6139, lng: 77.209, minNightlyHotelRate: 3500, dailyExtrasPerPerson: 1800, fareScale: 0.48 },
+  { id: 'loc-boston', city: 'Boston', regionLabel: 'Massachusetts, USA', fullName: 'Boston, MA', lat: 42.3601, lng: -71.0589, minNightlyHotelRate: 12300, dailyExtrasPerPerson: 4900, fareScale: 1.0 },
+  { id: 'loc-nyc', city: 'New York', regionLabel: 'New York, USA', fullName: 'New York, NY', lat: 40.7128, lng: -74.006, minNightlyHotelRate: 14000, dailyExtrasPerPerson: 5800, fareScale: 1.0 },
+  { id: 'loc-chicago', city: 'Chicago', regionLabel: 'Illinois, USA', fullName: 'Chicago, IL', lat: 41.8781, lng: -87.6298, minNightlyHotelRate: 10900, dailyExtrasPerPerson: 4600, fareScale: 0.95 },
+  { id: 'loc-sf', city: 'San Francisco', regionLabel: 'California, USA', fullName: 'San Francisco, CA', lat: 37.7749, lng: -122.4194, minNightlyHotelRate: 13400, dailyExtrasPerPerson: 5300, fareScale: 1.0 },
+  { id: 'loc-seattle', city: 'Seattle', regionLabel: 'Washington, USA', fullName: 'Seattle, WA', lat: 47.6062, lng: -122.3321, minNightlyHotelRate: 11500, dailyExtrasPerPerson: 4400, fareScale: 0.95 },
+  { id: 'loc-austin', city: 'Austin', regionLabel: 'Texas, USA', fullName: 'Austin, TX', lat: 30.2672, lng: -97.7431, minNightlyHotelRate: 9500, dailyExtrasPerPerson: 3900, fareScale: 0.92 },
+  { id: 'loc-toronto', city: 'Toronto', regionLabel: 'Ontario, Canada', fullName: 'Toronto, Canada', lat: 43.6532, lng: -79.3832, minNightlyHotelRate: 10600, dailyExtrasPerPerson: 4100, fareScale: 0.92 },
+  { id: 'loc-vancouver', city: 'Vancouver', regionLabel: 'British Columbia, Canada', fullName: 'Vancouver, Canada', lat: 49.2827, lng: -123.1207, minNightlyHotelRate: 11400, dailyExtrasPerPerson: 4250, fareScale: 0.95 },
+  { id: 'loc-london', city: 'London', regionLabel: 'United Kingdom', fullName: 'London, UK', lat: 51.5072, lng: -0.1276, minNightlyHotelRate: 12600, dailyExtrasPerPerson: 5250, fareScale: 1.0 },
+  { id: 'loc-lisbon', city: 'Lisbon', regionLabel: 'Portugal', fullName: 'Lisbon, Portugal', lat: 38.7223, lng: -9.1393, minNightlyHotelRate: 8000, dailyExtrasPerPerson: 3600, fareScale: 0.85 },
+  { id: 'loc-porto', city: 'Porto', regionLabel: 'Portugal', fullName: 'Porto, Portugal', lat: 41.1579, lng: -8.6291, minNightlyHotelRate: 7000, dailyExtrasPerPerson: 3200, fareScale: 0.82 },
+  { id: 'loc-paris', city: 'Paris', regionLabel: 'France', fullName: 'Paris, France', lat: 48.8566, lng: 2.3522, minNightlyHotelRate: 12100, dailyExtrasPerPerson: 4900, fareScale: 0.98 },
+  { id: 'loc-barcelona', city: 'Barcelona', regionLabel: 'Spain', fullName: 'Barcelona, Spain', lat: 41.3874, lng: 2.1686, minNightlyHotelRate: 9200, dailyExtrasPerPerson: 3900, fareScale: 0.88 },
+  { id: 'loc-amalfi', city: 'Amalfi Coast', regionLabel: 'Campania, Italy', fullName: 'Amalfi Coast, Italy', lat: 40.6333, lng: 14.6029, minNightlyHotelRate: 11200, dailyExtrasPerPerson: 4600, fareScale: 0.92 },
+  { id: 'loc-rome', city: 'Rome', regionLabel: 'Italy', fullName: 'Rome, Italy', lat: 41.9028, lng: 12.4964, minNightlyHotelRate: 9500, dailyExtrasPerPerson: 4100, fareScale: 0.9 },
+  { id: 'loc-zurich', city: 'Zurich', regionLabel: 'Switzerland', fullName: 'Zurich, Switzerland', lat: 47.3769, lng: 8.5417, minNightlyHotelRate: 13400, dailyExtrasPerPerson: 6100, fareScale: 1.05 },
+  { id: 'loc-engadin', city: 'St. Moritz & Engadin', regionLabel: 'Swiss Alps, Switzerland', fullName: 'St. Moritz & Engadin, Switzerland', lat: 46.4908, lng: 9.8355, minNightlyHotelRate: 13800, dailyExtrasPerPerson: 6300, fareScale: 1.05 },
+  { id: 'loc-kyoto', city: 'Kyoto', regionLabel: 'Kansai, Japan', fullName: 'Kyoto, Japan', lat: 35.0116, lng: 135.7681, minNightlyHotelRate: 8800, dailyExtrasPerPerson: 4100, fareScale: 0.9 },
+  { id: 'loc-tokyo', city: 'Tokyo', regionLabel: 'Kanto, Japan', fullName: 'Tokyo, Japan', lat: 35.6762, lng: 139.6503, minNightlyHotelRate: 9700, dailyExtrasPerPerson: 4400, fareScale: 0.92 },
+  { id: 'loc-ubud', city: 'Ubud & Sidemen', regionLabel: 'Bali, Indonesia', fullName: 'Ubud, Bali', lat: -8.5069, lng: 115.2625, minNightlyHotelRate: 3750, dailyExtrasPerPerson: 2200, fareScale: 0.65 },
+  { id: 'loc-singapore', city: 'Singapore', regionLabel: 'Southeast Asia', fullName: 'Singapore', lat: 1.3521, lng: 103.8198, minNightlyHotelRate: 10400, dailyExtrasPerPerson: 4100, fareScale: 0.85 },
+  { id: 'loc-reykjavik', city: 'Reykjavik', regionLabel: 'Iceland', fullName: 'Reykjavik, Iceland', lat: 64.1466, lng: -21.9426, minNightlyHotelRate: 13100, dailyExtrasPerPerson: 5800, fareScale: 1.0 },
+  { id: 'loc-sydney', city: 'Sydney', regionLabel: 'New South Wales, Australia', fullName: 'Sydney, Australia', lat: -33.8688, lng: 151.2093, minNightlyHotelRate: 11200, dailyExtrasPerPerson: 4600, fareScale: 0.95 },
 ];
 
 export const IMAGES = {
@@ -65,7 +65,7 @@ export const SAMPLE_DESTINATIONS: DestinationItem[] = [
     description:
       'Walkable historic neighborhoods, cliffside ocean viewpoints, and rich culinary markets at one of Western Europe’s friendliest daily budgets.',
     image: IMAGES.lisbonCoast,
-    avgDailyBudget: 145,
+    avgDailyBudget: 12300,
     recommendedDays: 5,
     bestSeason: 'May – Oct',
     topTransport: 'Flight',
@@ -84,7 +84,7 @@ export const SAMPLE_DESTINATIONS: DestinationItem[] = [
     description:
       'Seamless rail connections link ancient Higashiyama shrines, bamboo groves, and neighborhood izakayas ideal for thoughtful, paced itineraries.',
     image: IMAGES.kyotoStreet,
-    avgDailyBudget: 175,
+    avgDailyBudget: 14900,
     recommendedDays: 6,
     bestSeason: 'Mar – May & Oct – Nov',
     topTransport: 'High-Speed Train',
@@ -103,7 +103,7 @@ export const SAMPLE_DESTINATIONS: DestinationItem[] = [
     description:
       'Iconic scenic railways connect car-free mountain villages, turquoise lakes, and crisp alpine hiking trails without needing a rental car.',
     image: IMAGES.swissRail,
-    avgDailyBudget: 240,
+    avgDailyBudget: 20400,
     recommendedDays: 4,
     bestSeason: 'Jun – Sep',
     topTransport: 'High-Speed Train',
@@ -122,7 +122,7 @@ export const SAMPLE_DESTINATIONS: DestinationItem[] = [
     description:
       'Connect Positano, Ravello, and Amalfi via morning passenger ferries to skip highway traffic and stretch your stay budget with local trattorias.',
     image: IMAGES.amalfiCove,
-    avgDailyBudget: 210,
+    avgDailyBudget: 17850,
     recommendedDays: 4,
     bestSeason: 'May – Jun & Sep',
     topTransport: 'Mixed Transit',
@@ -141,7 +141,7 @@ export const SAMPLE_DESTINATIONS: DestinationItem[] = [
     description:
       'Lush valley retreats, guided sunrise treks, and farm-to-table kitchens offer restorative multi-day stays on a remarkably accessible budget.',
     image: IMAGES.baliTerraces,
-    avgDailyBudget: 95,
+    avgDailyBudget: 8100,
     recommendedDays: 7,
     bestSeason: 'Apr – Oct',
     topTransport: 'Flight',
@@ -160,7 +160,7 @@ export const SAMPLE_DESTINATIONS: DestinationItem[] = [
     description:
       'Base yourself in Sorrento for direct commuter rail to Pompeii, ferries to Capri, and budget-friendly coastal dining overlooking the sea.',
     image: IMAGES.heroMediterranean,
-    avgDailyBudget: 165,
+    avgDailyBudget: 14000,
     recommendedDays: 5,
     bestSeason: 'Apr – Oct',
     topTransport: 'Mixed Transit',
@@ -179,7 +179,7 @@ export const SAMPLE_EXPERIENCES: ExperienceItem[] = [
     location: 'Amalfi & Positano, Italy',
     region: 'Europe',
     duration: '5 Hours',
-    pricePerPerson: 115,
+    pricePerPerson: 9800,
     groupSize: 'Max 10 travelers',
     category: 'Coastal & Sailing',
     description:
@@ -193,7 +193,7 @@ export const SAMPLE_EXPERIENCES: ExperienceItem[] = [
     location: 'Ubud, Bali',
     region: 'Asia',
     duration: '3.5 Hours',
-    pricePerPerson: 42,
+    pricePerPerson: 3600,
     groupSize: 'Max 8 travelers',
     category: 'Nature & Culture',
     description:
@@ -207,7 +207,7 @@ export const SAMPLE_EXPERIENCES: ExperienceItem[] = [
     location: 'Higashiyama, Kyoto',
     region: 'Asia',
     duration: '3 Hours',
-    pricePerPerson: 68,
+    pricePerPerson: 5800,
     groupSize: 'Max 6 travelers',
     category: 'Architecture & Food',
     description:
@@ -221,7 +221,7 @@ export const SAMPLE_EXPERIENCES: ExperienceItem[] = [
     location: 'Graubünden, Switzerland',
     region: 'Europe',
     duration: 'Full Day',
-    pricePerPerson: 128,
+    pricePerPerson: 10900,
     groupSize: 'Self-guided / Group',
     category: 'Scenic Rail',
     description:
@@ -242,21 +242,21 @@ export const SAMPLE_UPCOMING_TRIPS: SavedTrip[] = [
     departureTime: 'Evening / Overnight (17:00 – 23:00)',
     transportation: 'Flight',
     travelers: 2,
-    totalBudget: 2600,
-    estimatedTotalCost: 2440,
+    totalBudget: 221000,
+    estimatedTotalCost: 207400,
     budgetVerdict: 'Comfortable Fit',
     summary:
-      'An overnight transatlantic departure lands refreshed in Lisbon for five days of walkable hillside districts, a commuter rail day in Sintra, and fresh Atlantic seafood within a $2,600 joint budget.',
+      'An overnight transatlantic departure lands refreshed in Lisbon for five days of walkable hillside districts, a commuter rail day in Sintra, and fresh Atlantic seafood within a ₹2,21,000 joint budget.',
     bestTimeNote: 'Mid-April brings mild 20°C afternoons and lower shoulder-season lodging rates.',
     status: 'Upcoming',
     image: IMAGES.lisbonCoast,
     createdAt: '2026-12-10',
     budgetBreakdown: {
-      transport: 1080,
-      accommodation: 680,
-      food: 360,
-      activities: 190,
-      buffer: 130,
+      transport: 91800,
+      accommodation: 57800,
+      food: 30600,
+      activities: 16150,
+      buffer: 11050,
     },
     transportPlan: [
       {
@@ -264,21 +264,21 @@ export const SAMPLE_UPCOMING_TRIPS: SavedTrip[] = [
         mode: 'Overnight Direct Flight',
         routeSummary: 'BOS → LIS (6h 30m overnight)',
         timingNote: 'Departs 20:15, arrives 08:45 local time to maximize Day 1.',
-        estimatedCost: 520,
+        estimatedCost: 44200,
       },
       {
         direction: 'Return',
         mode: 'Morning Direct Flight',
         routeSummary: 'LIS → BOS (7h 15m)',
         timingNote: 'Departs 11:20 after breakfast near Praça do Comércio.',
-        estimatedCost: 490,
+        estimatedCost: 41650,
       },
       {
         direction: 'Local',
         mode: 'Navegante 72h Pass & Sintra Rail',
         routeSummary: 'Metro, historic trams, and Rossio–Sintra commuter train',
         timingNote: 'Tap-and-go transit cards cover ferries and hillside funiculars.',
-        estimatedCost: 70,
+        estimatedCost: 5950,
       },
     ],
     recommendedStays: [
@@ -286,14 +286,14 @@ export const SAMPLE_UPCOMING_TRIPS: SavedTrip[] = [
         name: 'Casa do Príncipe Guesthouse',
         neighborhood: 'Príncipe Real',
         style: 'Boutique Townhouse',
-        pricePerNight: 165,
+        pricePerNight: 14000,
         whyItFits: 'Quiet garden rooms steps from Miradouro de São Pedro.',
       },
       {
         name: 'AlmaLusa Baixa Apartments',
         neighborhood: 'Baixa',
         style: 'Serviced Studio',
-        pricePerNight: 172,
+        pricePerNight: 14600,
         whyItFits: 'Walkable flat terrain near Rossio station for day trips.',
       },
     ],
@@ -301,7 +301,7 @@ export const SAMPLE_UPCOMING_TRIPS: SavedTrip[] = [
       {
         dayNumber: 1,
         theme: 'Arrival, Baixa Plazas & Alfama Sunset',
-        dailyEstimatedSpend: 145,
+        dailyEstimatedSpend: 12300,
         slots: [
           {
             timeOfDay: 'Morning',
@@ -310,7 +310,7 @@ export const SAMPLE_UPCOMING_TRIPS: SavedTrip[] = [
             description:
               'Take the airport metro into central Lisbon, drop luggage at your guesthouse, and ease into the morning with espresso and warm pastéis de nata.',
             location: 'Cais do Sodré & Baixa',
-            estimatedCost: 28,
+            estimatedCost: 2400,
             transitTip: 'Metro Red Line to Alameda, switch to Green Line.',
           },
           {
@@ -320,7 +320,7 @@ export const SAMPLE_UPCOMING_TRIPS: SavedTrip[] = [
             description:
               'Wander up the Moorish alleys of Alfama toward Castelo de São Jorge and pause at the blue-tiled Santa Luzia overlook.',
             location: 'Alfama District',
-            estimatedCost: 52,
+            estimatedCost: 4400,
             transitTip: 'Ride Tram 12E uphill to avoid the steepest climb.',
           },
           {
@@ -330,7 +330,7 @@ export const SAMPLE_UPCOMING_TRIPS: SavedTrip[] = [
             description:
               'Settle into a family-run tasca for grilled sea bass, caldo verde, and unamplified evening Fado music.',
             location: 'Mouraria',
-            estimatedCost: 65,
+            estimatedCost: 5500,
             transitTip: '10-minute walk back down to Baixa.',
           },
         ],
@@ -338,7 +338,7 @@ export const SAMPLE_UPCOMING_TRIPS: SavedTrip[] = [
       {
         dayNumber: 2,
         theme: 'Sintra Cloud Palaces & Atlantic Cliffs',
-        dailyEstimatedSpend: 165,
+        dailyEstimatedSpend: 14000,
         slots: [
           {
             timeOfDay: 'Morning',
@@ -347,7 +347,7 @@ export const SAMPLE_UPCOMING_TRIPS: SavedTrip[] = [
             description:
               'Catch the 08:11 commuter train from Rossio to explore moss-covered wells, grottos, and forested gardens before midday tour buses.',
             location: 'Sintra Historic Center',
-            estimatedCost: 58,
+            estimatedCost: 4900,
             transitTip: 'Covered by loaded Navegante transit card.',
           },
           {
@@ -357,7 +357,7 @@ export const SAMPLE_UPCOMING_TRIPS: SavedTrip[] = [
             description:
               'Walk the ancient stone battlements overlooking the Sintra ridge, then ride the coastal bus to mainland Europe’s westernmost cliff.',
             location: 'Serra de Sintra',
-            estimatedCost: 48,
+            estimatedCost: 4100,
             transitTip: 'Bus 1253 connects Sintra village directly to Cabo da Roca.',
           },
           {
@@ -367,7 +367,7 @@ export const SAMPLE_UPCOMING_TRIPS: SavedTrip[] = [
             description:
               'Sample small plates from independent Portuguese chefs and finish with gelato overlooking Chiado.',
             location: 'Cais do Sodré',
-            estimatedCost: 59,
+            estimatedCost: 5000,
             transitTip: 'Return via Cascais coastal train to Cais do Sodré.',
           },
         ],
@@ -375,7 +375,7 @@ export const SAMPLE_UPCOMING_TRIPS: SavedTrip[] = [
       {
         dayNumber: 3,
         theme: 'Belém Maritime Heritage & LX Factory',
-        dailyEstimatedSpend: 130,
+        dailyEstimatedSpend: 11100,
         slots: [
           {
             timeOfDay: 'Morning',
@@ -384,7 +384,7 @@ export const SAMPLE_UPCOMING_TRIPS: SavedTrip[] = [
             description:
               'Tour the limestone Gothic cloisters and stroll along the Tagus past the Monument to the Discoveries.',
             location: 'Belém',
-            estimatedCost: 44,
+            estimatedCost: 3750,
             transitTip: 'Tram 15E runs straight along the riverfront.',
           },
           {
@@ -394,7 +394,7 @@ export const SAMPLE_UPCOMING_TRIPS: SavedTrip[] = [
             description:
               'Browse converted industrial printing warehouses filled with independent bookstores, ceramics, and rooftop cafés.',
             location: 'Alcântara',
-            estimatedCost: 38,
+            estimatedCost: 3250,
             transitTip: 'Short 10-minute tram ride east from Belém.',
           },
           {
@@ -404,7 +404,7 @@ export const SAMPLE_UPCOMING_TRIPS: SavedTrip[] = [
             description:
               'Cross the Tagus by public ferry at sunset for panoramic views of the 25 de Abril bridge and quiet dockside dining.',
             location: 'Cacilhas',
-            estimatedCost: 48,
+            estimatedCost: 4100,
             transitTip: 'Transtejo ferry departs Cais do Sodré every 15 minutes.',
           },
         ],
@@ -439,8 +439,8 @@ export const SAMPLE_UPCOMING_TRIPS: SavedTrip[] = [
     departureTime: 'Early Morning (05:00 – 08:30)',
     transportation: 'High-Speed Train',
     travelers: 1,
-    totalBudget: 1150,
-    estimatedTotalCost: 1085,
+    totalBudget: 98000,
+    estimatedTotalCost: 92250,
     budgetVerdict: 'Smart Balance',
     summary:
       'An early-morning Swiss rail departure maximizes daylight across the Albula and Bernina viaducts with three nights in a valley guesthouse and regional transit passes included.',
@@ -449,11 +449,11 @@ export const SAMPLE_UPCOMING_TRIPS: SavedTrip[] = [
     image: IMAGES.swissRail,
     createdAt: '2026-12-12',
     budgetBreakdown: {
-      transport: 290,
-      accommodation: 420,
-      food: 215,
-      activities: 95,
-      buffer: 65,
+      transport: 24650,
+      accommodation: 35700,
+      food: 18300,
+      activities: 8100,
+      buffer: 5500,
     },
     transportPlan: [
       {
@@ -461,21 +461,21 @@ export const SAMPLE_UPCOMING_TRIPS: SavedTrip[] = [
         mode: 'SBB InterCity + Rhaetian Railway',
         routeSummary: 'Zurich HB → Chur → Pontresina (3h 15m)',
         timingNote: '07:07 departure catches clear morning light on Landwasser Viaduct.',
-        estimatedCost: 120,
+        estimatedCost: 10200,
       },
       {
         direction: 'Return',
         mode: 'Scenic Express Regional Rail',
         routeSummary: 'Samedan → Zurich HB (3h 20m)',
         timingNote: 'Late afternoon return leaves full morning for lakeside trails.',
-        estimatedCost: 120,
+        estimatedCost: 10200,
       },
       {
         direction: 'Local',
         mode: 'Engadin Guest Card',
         routeSummary: 'Included valley buses & regional trains',
         timingNote: 'Issued free by participating 2+ night alpine guesthouses.',
-        estimatedCost: 50,
+        estimatedCost: 4250,
       },
     ],
     recommendedStays: [
@@ -483,7 +483,7 @@ export const SAMPLE_UPCOMING_TRIPS: SavedTrip[] = [
         name: 'Chesa Saratz Alpine Lodge',
         neighborhood: 'Pontresina',
         style: 'Mountain Guesthouse',
-        pricePerNight: 140,
+        pricePerNight: 11900,
         whyItFits: 'Includes mountain railway pass and hearty hiker breakfast.',
       },
     ],
@@ -491,7 +491,7 @@ export const SAMPLE_UPCOMING_TRIPS: SavedTrip[] = [
       {
         dayNumber: 1,
         theme: 'Albula Viaducts & Pontresina Pine Trails',
-        dailyEstimatedSpend: 115,
+        dailyEstimatedSpend: 9750,
         slots: [
           {
             timeOfDay: 'Morning',
@@ -500,7 +500,7 @@ export const SAMPLE_UPCOMING_TRIPS: SavedTrip[] = [
             description:
               'Sit on the right side of the train after Chur for dramatic views of limestone gorges and curved stone railway bridges.',
             location: 'Chur to Pontresina',
-            estimatedCost: 45,
+            estimatedCost: 3800,
             transitTip: 'No seat supplement needed on standard Rhaetian regional cars.',
           },
           {
@@ -510,7 +510,7 @@ export const SAMPLE_UPCOMING_TRIPS: SavedTrip[] = [
             description:
               'Follow the gentle glacial river path beneath larch forests to a mountain terrace café.',
             location: 'Val Roseg',
-            estimatedCost: 30,
+            estimatedCost: 2550,
             transitTip: 'Trailhead starts right behind Pontresina station.',
           },
           {
@@ -520,7 +520,7 @@ export const SAMPLE_UPCOMING_TRIPS: SavedTrip[] = [
             description:
               'Warm up with traditional Graubünden barley soup and local alpine cheese.',
             location: 'Pontresina Village',
-            estimatedCost: 40,
+            estimatedCost: 3400,
             transitTip: '5-minute walk back to lodge.',
           },
         ],
@@ -552,7 +552,7 @@ export const SAMPLE_TRAVEL_GROUPS: TravelGroup[] = [
     startingCity: 'San Francisco, CA',
     dates: 'Nov 10 – Nov 16, 2027',
     durationDays: 6,
-    budgetPerPerson: 1650,
+    budgetPerPerson: 140000,
     transportation: 'High-Speed Train',
     spotsTotal: 6,
     spotsFilled: 4,
@@ -560,7 +560,7 @@ export const SAMPLE_TRAVEL_GROUPS: TravelGroup[] = [
     organizerInitials: 'ML',
     vibe: 'Architecture, Morning Walks & Tea Houses',
     description:
-      'Small group splitting a traditional machiya townhouse in Higashiyama to keep nightly lodging under $75/person while exploring Kyoto by foot and regional rail.',
+      'Small group splitting a traditional machiya townhouse in Higashiyama to keep nightly lodging under ₹6,400/person while exploring Kyoto by foot and regional rail.',
     image: IMAGES.kyotoStreet,
     joined: true,
     isUserLocationShared: true,
@@ -682,8 +682,8 @@ export const SAMPLE_TRAVEL_GROUPS: TravelGroup[] = [
       },
     ],
     sharedExpenses: [
-      { id: 'e1', item: 'Higashiyama Machiya House (6 nights)', totalCost: 1920, paidBy: 'Maya Lin' },
-      { id: 'e2', item: 'Kansai Airport ICOCA Transit Cards', totalCost: 180, paidBy: 'Daniel Park' },
+      { id: 'e1', item: 'Higashiyama Machiya House (6 nights)', totalCost: 163200, paidBy: 'Maya Lin' },
+      { id: 'e2', item: 'Kansai Airport ICOCA Transit Cards', totalCost: 15300, paidBy: 'Daniel Park' },
     ],
   },
   {
@@ -694,7 +694,7 @@ export const SAMPLE_TRAVEL_GROUPS: TravelGroup[] = [
     startingCity: 'New York, NY',
     dates: 'Sep 18 – Sep 23, 2027',
     durationDays: 5,
-    budgetPerPerson: 1480,
+    budgetPerPerson: 125800,
     transportation: 'Mixed Transit',
     spotsTotal: 8,
     spotsFilled: 5,
@@ -794,8 +794,8 @@ export const SAMPLE_TRAVEL_GROUPS: TravelGroup[] = [
       },
     ],
     sharedExpenses: [
-      { id: 'e3', item: 'Ravello 4-Bedroom Terrace Villa Deposit', totalCost: 1600, paidBy: 'Elena Rossi' },
-      { id: 'e4', item: 'Private Wooden Boat Day Charter', totalCost: 680, paidBy: 'Samira Patel' },
+      { id: 'e3', item: 'Ravello 4-Bedroom Terrace Villa Deposit', totalCost: 136000, paidBy: 'Elena Rossi' },
+      { id: 'e4', item: 'Private Wooden Boat Day Charter', totalCost: 57800, paidBy: 'Samira Patel' },
     ],
   },
   {
@@ -806,7 +806,7 @@ export const SAMPLE_TRAVEL_GROUPS: TravelGroup[] = [
     startingCity: 'Singapore / Flexible',
     dates: 'May 4 – May 11, 2027',
     durationDays: 7,
-    budgetPerPerson: 890,
+    budgetPerPerson: 75650,
     transportation: 'Flight',
     spotsTotal: 10,
     spotsFilled: 7,
@@ -885,7 +885,7 @@ export const SAMPLE_TRAVEL_GROUPS: TravelGroup[] = [
       },
     ],
     sharedExpenses: [
-      { id: 'e5', item: '6-Bedroom Rice Field Villa', totalCost: 2100, paidBy: 'Arjun Nair' },
+      { id: 'e5', item: '6-Bedroom Rice Field Villa', totalCost: 178500, paidBy: 'Arjun Nair' },
     ],
   },
   {
@@ -896,7 +896,7 @@ export const SAMPLE_TRAVEL_GROUPS: TravelGroup[] = [
     startingCity: 'London / Boston',
     dates: 'Jun 2 – Jun 6, 2027',
     durationDays: 4,
-    budgetPerPerson: 960,
+    budgetPerPerson: 81600,
     transportation: 'Flight',
     spotsTotal: 6,
     spotsFilled: 3,
@@ -975,7 +975,7 @@ export const SAMPLE_TRAVEL_GROUPS: TravelGroup[] = [
       },
     ],
     sharedExpenses: [
-      { id: 'e6', item: 'Príncipe Real 3-Bedroom Flat', totalCost: 1140, paidBy: 'Clara Mendes' },
+      { id: 'e6', item: 'Príncipe Real 3-Bedroom Flat', totalCost: 96900, paidBy: 'Clara Mendes' },
     ],
   },
 ];
@@ -983,8 +983,8 @@ export const SAMPLE_TRAVEL_GROUPS: TravelGroup[] = [
 export const DEFAULT_PROFILE: UserProfile = {
   name: 'Susritha Nerella',
   handle: '@susritha.travels',
-  homeCity: 'Boston, MA',
-  preferredCurrency: 'USD ($)',
+  homeCity: 'Guntur, India',
+  preferredCurrency: 'INR (₹)',
   defaultTransport: 'High-Speed Train',
   defaultPace: 'Balanced',
   bio: 'Curious slow-traveler optimizing off-peak rail routes, neighborhood guesthouses, and shared group adventures.',

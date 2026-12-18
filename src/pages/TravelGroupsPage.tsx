@@ -1,13 +1,21 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
+  AlertCircle,
   ArrowLeft,
+  ArrowUpRight,
   Calendar,
   Camera,
   Check,
+  CheckCircle2,
   Copy,
+  Crown,
+  Edit3,
+  Eye,
   Image as ImageIcon,
+  Inbox,
   Info,
   KeyRound,
+  Loader2,
   Map as MapIcon,
   MapPin,
   Plus,
@@ -19,19 +27,26 @@ import {
   X,
 } from 'lucide-react';
 import type {
+  CollaboratorRole,
   GroupItineraryStop,
   GroupPhoto,
+  SavedTrip,
   TransportMode,
   TravelGroup,
+  TripInvitation,
 } from '../types/travel';
 import { IMAGES } from '../data/sampleTravelData';
 import { groupCollaborationService } from '../services/groupCollaborationService';
 import { SafeImage } from '../components/SafeImage';
 import { GroupSharedMap } from '../components/GroupSharedMap';
+import { TripCollaborationPanel } from '../components/TripCollaborationPanel';
+import { formatINR } from '../utils/currency';
 
 export type GroupHubTab = 'overview' | 'itinerary' | 'map' | 'gallery';
 
 export interface GroupsViewState {
+  mode?: 'collab' | 'demo';
+  selectedCollabTripId?: string | null;
   filter: 'all' | 'joined';
   selectedGroupId: string | null;
   hubTab: GroupHubTab;
@@ -40,6 +55,32 @@ export interface GroupsViewState {
 interface TravelGroupsPageProps {
   groups: TravelGroup[];
   userName: string;
+  currentUid: string;
+  trips: SavedTrip[];
+  incomingInvitations: TripInvitation[];
+  sentInvitations: TripInvitation[];
+  onAcceptInvitation: (invite: TripInvitation) => Promise<void>;
+  onRejectInvitation: (inviteId: string) => Promise<void>;
+  onInviteFriend: (
+    trip: SavedTrip,
+    friendEmail: string,
+    role: 'editor' | 'viewer'
+  ) => Promise<{ ok: boolean; message: string }>;
+  onChangeCollaboratorRole: (
+    trip: SavedTrip,
+    targetUid: string,
+    role: 'editor' | 'viewer'
+  ) => Promise<void>;
+  onRemoveCollaborator: (trip: SavedTrip, targetUid: string) => Promise<void>;
+  onRevokeInvitation: (inviteId: string) => Promise<void>;
+  onLeaveTrip: (trip: SavedTrip) => Promise<void>;
+  onUpdateTripDetails: (
+    trip: SavedTrip,
+    updates: Record<string, unknown>,
+    editSummary: string
+  ) => Promise<void>;
+  onOpenTripInMyTrips: (tripId: string) => void;
+  onPlanNewTrip: () => void;
   viewState: GroupsViewState;
   onUpdateViewState: (patch: Partial<GroupsViewState>) => void;
   onToggleJoinGroup: (groupId: string) => void;
@@ -83,6 +124,20 @@ const SAMPLE_SNAPSHOT_CHOICES = [
 export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
   groups,
   userName,
+  currentUid,
+  trips,
+  incomingInvitations,
+  sentInvitations,
+  onAcceptInvitation,
+  onRejectInvitation,
+  onInviteFriend,
+  onChangeCollaboratorRole,
+  onRemoveCollaborator,
+  onRevokeInvitation,
+  onLeaveTrip,
+  onUpdateTripDetails,
+  onOpenTripInMyTrips,
+  onPlanNewTrip,
   viewState,
   onUpdateViewState,
   onToggleJoinGroup,
@@ -95,7 +150,19 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
   onCreateGroup,
   onAddSharedExpense,
 }) => {
-  const { filter, selectedGroupId, hubTab } = viewState;
+  const {
+    mode = 'collab',
+    selectedCollabTripId = null,
+    filter,
+    selectedGroupId,
+    hubTab,
+  } = viewState;
+
+  const [inviteActionId, setInviteActionId] = useState<string | null>(null);
+  const [inviteActionMsg, setInviteActionMsg] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
 
   // Invite Code Join Bar
   const [inviteInput, setInviteInput] = useState('');
@@ -106,10 +173,10 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [groupName, setGroupName] = useState('');
   const [destination, setDestination] = useState('');
-  const [startingCity, setStartingCity] = useState('Boston, MA');
+  const [startingCity, setStartingCity] = useState('Guntur, India');
   const [dates, setDates] = useState('Aug 12 – Aug 17, 2027');
   const [durationDays, setDurationDays] = useState(5);
-  const [budgetPerPerson, setBudgetPerPerson] = useState(1250);
+  const [budgetPerPerson, setBudgetPerPerson] = useState(35000);
   const [transportation, setTransportation] =
     useState<TransportMode>('High-Speed Train');
   const [spotsTotal, setSpotsTotal] = useState(6);
@@ -246,8 +313,322 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
     }
   };
 
+  const pendingIncoming = incomingInvitations.filter(
+    (inv) => inv.status === 'pending'
+  );
+  const activeCollabTrip =
+    trips.find((t) => t.id === selectedCollabTripId) || trips[0] || null;
+
+  const handleAcceptInvite = async (invite: TripInvitation) => {
+    if (inviteActionId) return;
+    setInviteActionId(invite.id);
+    setInviteActionMsg(null);
+    try {
+      await onAcceptInvitation(invite);
+      setInviteActionMsg({
+        ok: true,
+        text: `Joined "${invite.tripTitle}" as ${invite.role === 'editor' ? 'Editor' : 'Viewer'}.`,
+      });
+      onUpdateViewState({
+        mode: 'collab',
+        selectedCollabTripId: invite.tripId,
+      });
+    } catch (err) {
+      setInviteActionMsg({
+        ok: false,
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Unable to accept trip invitation right now.',
+      });
+    } finally {
+      setInviteActionId(null);
+    }
+  };
+
+  const handleRejectInvite = async (invite: TripInvitation) => {
+    if (inviteActionId) return;
+    setInviteActionId(invite.id);
+    setInviteActionMsg(null);
+    try {
+      await onRejectInvitation(invite.id);
+      setInviteActionMsg({
+        ok: true,
+        text: `Declined invitation to "${invite.tripTitle}".`,
+      });
+    } catch (err) {
+      setInviteActionMsg({
+        ok: false,
+        text:
+          err instanceof Error
+            ? err.message
+            : 'Unable to decline trip invitation.',
+      });
+    } finally {
+      setInviteActionId(null);
+    }
+  };
+
   // ============================================================================
-  // GROUP DETAIL HUB VIEW
+  // REAL-TIME COLLABORATIVE TRIPS & FRIEND INVITES VIEW (DEFAULT)
+  // ============================================================================
+  if (mode === 'collab') {
+    return (
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 sm:pt-10 space-y-8 tm-fade-up">
+        {/* Header + Mode Switcher */}
+        <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
+          <div className="max-w-2xl">
+            <p className="text-sm font-semibold text-[#B84A27]">
+              Real-Time Collaborative Planning
+            </p>
+            <h1 className="mt-1 font-display text-3xl sm:text-4xl font-extrabold text-[#1F1815] tracking-tight">
+              Friend Collaboration & Invites
+            </h1>
+            <p className="mt-1.5 text-sm sm:text-base text-[#4A3F39]">
+              Accept invitations from friends, manage Owner/Editor/Viewer roles, and co-edit ₹ budgets, stays, transport, and group stops in real time.
+            </p>
+          </div>
+
+          <div className="inline-flex items-center gap-1 p-1 bg-white border border-[#E7D9C6] rounded-xl w-fit">
+            <button
+              type="button"
+              onClick={() => onUpdateViewState({ mode: 'collab' })}
+              className="px-4 py-2 rounded-lg text-xs font-semibold bg-[#B84A27] text-white cursor-pointer whitespace-nowrap"
+            >
+              Collaborative Trips ({trips.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateViewState({ mode: 'demo' })}
+              className="px-4 py-2 rounded-lg text-xs font-semibold text-[#4A3F39] hover:text-[#1F1815] cursor-pointer whitespace-nowrap"
+            >
+              Sample Group Explorer (Demo)
+            </button>
+          </div>
+        </div>
+
+        {/* Incoming Friend Invitations Inbox */}
+        <section className="tm-card rounded-2xl p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="font-display text-lg font-bold text-[#1F1815] flex items-center gap-2">
+                <Inbox className="w-5 h-5 text-[#B84A27]" />
+                <span>Incoming Trip Invitations ({pendingIncoming.length})</span>
+              </h2>
+              <p className="text-xs text-[#73645B] mt-0.5">
+                Invitations sent to your verified email address update live.
+              </p>
+            </div>
+          </div>
+
+          {inviteActionMsg && (
+            <div
+              role="alert"
+              className={`p-3.5 rounded-xl text-xs sm:text-sm flex items-start gap-2.5 ${
+                inviteActionMsg.ok
+                  ? 'bg-[#EDF6F0] border border-[#BBD8C7] text-[#24553F]'
+                  : 'bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B]'
+              }`}
+            >
+              {inviteActionMsg.ok ? (
+                <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
+              ) : (
+                <AlertCircle className="w-4 h-4 shrink-0 mt-0.5" />
+              )}
+              <span>{inviteActionMsg.text}</span>
+            </div>
+          )}
+
+          {pendingIncoming.length === 0 ? (
+            <div className="p-4 rounded-xl bg-[#FBF6EE] border border-[#E7D9C6] text-xs sm:text-sm text-[#4A3F39]">
+              No pending invitations right now. Ask a friend to invite your verified account email from any of their saved trips, or open one of your trips below to invite friends.
+            </div>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {pendingIncoming.map((inv) => {
+                const busy = inviteActionId === inv.id;
+                return (
+                  <div
+                    key={inv.id}
+                    className="p-5 rounded-xl bg-[#FBF6EE] border border-[#E7D9C6] flex flex-col justify-between gap-4"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-[#94371A]">
+                          {inv.tripDestination}
+                        </span>
+                        <span
+                          className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full font-semibold ${
+                            inv.role === 'editor'
+                              ? 'bg-[#EDF6F0] text-[#2F6E51] border border-[#BBD8C7]'
+                              : 'bg-white text-[#73645B] border border-[#E7D9C6]'
+                          }`}
+                        >
+                          {inv.role === 'editor' ? (
+                            <Edit3 className="w-3 h-3" />
+                          ) : (
+                            <Eye className="w-3 h-3" />
+                          )}
+                          <span>
+                            Invited as {inv.role === 'editor' ? 'Editor' : 'Viewer'}
+                          </span>
+                        </span>
+                      </div>
+                      <h3 className="mt-1.5 font-display text-lg font-bold text-[#1F1815]">
+                        {inv.tripTitle}
+                      </h3>
+                      <p className="mt-1 text-xs text-[#4A3F39]">
+                        From <strong>{inv.inviterName}</strong> ({inv.inviterEmail}) ·{' '}
+                        {inv.tripDates}
+                      </p>
+                    </div>
+
+                    <div className="flex items-center gap-2.5">
+                      <button
+                        type="button"
+                        disabled={Boolean(inviteActionId)}
+                        onClick={() => void handleAcceptInvite(inv)}
+                        className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl bg-[#B84A27] hover:bg-[#94371A] disabled:bg-[#E29F85] text-white text-xs font-semibold cursor-pointer transition-colors"
+                      >
+                        {busy ? (
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                        ) : (
+                          <Check className="w-3.5 h-3.5" />
+                        )}
+                        <span>Accept Invitation</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        disabled={Boolean(inviteActionId)}
+                        onClick={() => void handleRejectInvite(inv)}
+                        className="px-4 py-2 rounded-xl border border-[#E7D9C6] bg-white hover:bg-[#FEF2F2] hover:border-[#FECACA] text-xs font-semibold text-[#4A3F39] hover:text-[#991B1B] cursor-pointer transition-colors"
+                      >
+                        Decline
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </section>
+
+        {/* Active Trip Collaboration Workspace */}
+        {trips.length === 0 ? (
+          <section className="tm-card rounded-2xl p-10 text-center space-y-3">
+            <h2 className="font-display text-xl font-bold text-[#1F1815]">
+              Create or save a trip to collaborate with friends
+            </h2>
+            <p className="text-sm text-[#4A3F39] max-w-lg mx-auto">
+              Once you generate and save an itinerary in INR (₹), you can invite friends by their registered email and co-edit the budget, stay, transport, and itinerary together.
+            </p>
+            <button
+              type="button"
+              onClick={onPlanNewTrip}
+              className="mt-2 inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#B84A27] hover:bg-[#94371A] text-white text-sm font-semibold cursor-pointer"
+            >
+              <Plus className="w-4 h-4" />
+              <span>Plan & Save a Trip</span>
+            </button>
+          </section>
+        ) : (
+          <div className="space-y-6">
+            {/* Switch between owned / shared trips */}
+            <section className="space-y-3">
+              <div className="flex items-center justify-between gap-3">
+                <h2 className="font-display text-lg font-bold text-[#1F1815]">
+                  Select a Trip to Share & Co-Edit ({trips.length})
+                </h2>
+                {activeCollabTrip && (
+                  <button
+                    type="button"
+                    onClick={() => onOpenTripInMyTrips(activeCollabTrip.id)}
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#B84A27] hover:text-[#94371A] cursor-pointer"
+                  >
+                    <span>Open Full Itinerary</span>
+                    <ArrowUpRight className="w-3.5 h-3.5" />
+                  </button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {trips.map((t) => {
+                  const selected = activeCollabTrip?.id === t.id;
+                  const role: CollaboratorRole =
+                    t.roles?.[currentUid] ||
+                    (t.ownerId === currentUid ? 'owner' : 'viewer');
+                  const collabCount = t.collaborators?.length || 1;
+                  return (
+                    <button
+                      key={t.id}
+                      type="button"
+                      onClick={() =>
+                        onUpdateViewState({ selectedCollabTripId: t.id })
+                      }
+                      className={`p-4 rounded-2xl border text-left transition-all cursor-pointer ${
+                        selected
+                          ? 'bg-[#FFF5EB] border-[#B84A27] shadow-sm'
+                          : 'bg-white border-[#E7D9C6] hover:border-[#FAD4B8]'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2 text-xs">
+                        <span className="font-semibold text-[#94371A] truncate">
+                          {t.destination}
+                        </span>
+                        <span className="inline-flex items-center gap-1 font-semibold text-[#1F1815] shrink-0">
+                          {role === 'owner' ? (
+                            <Crown className="w-3 h-3 text-[#B84A27]" />
+                          ) : role === 'editor' ? (
+                            <Edit3 className="w-3 h-3 text-[#2F6E51]" />
+                          ) : (
+                            <Eye className="w-3 h-3 text-[#73645B]" />
+                          )}
+                          <span className="capitalize">{role}</span>
+                        </span>
+                      </div>
+                      <p className="mt-1 font-display text-base font-bold text-[#1F1815] truncate">
+                        {t.title}
+                      </p>
+                      <div className="mt-2 flex items-center justify-between text-xs text-[#73645B]">
+                        <span className="inline-flex items-center gap-1">
+                          <Users className="w-3.5 h-3.5 text-[#B84A27]" />
+                          {collabCount} collaborator{collabCount === 1 ? '' : 's'}
+                        </span>
+                        <span className="font-mono tabular-nums font-semibold text-[#1F1815]">
+                          {formatINR(t.estimatedTotalCost)}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            </section>
+
+            {activeCollabTrip && (
+              <TripCollaborationPanel
+                trip={activeCollabTrip}
+                currentUid={currentUid}
+                sentInvitations={sentInvitations}
+                onInviteFriend={onInviteFriend}
+                onChangeCollaboratorRole={onChangeCollaboratorRole}
+                onRemoveCollaborator={onRemoveCollaborator}
+                onRevokeInvitation={onRevokeInvitation}
+                onLeaveTrip={async (trip) => {
+                  await onLeaveTrip(trip);
+                  onUpdateViewState({ selectedCollabTripId: null });
+                }}
+                onUpdateTripDetails={onUpdateTripDetails}
+              />
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
+
+  // ============================================================================
+  // GROUP DETAIL HUB VIEW (SAMPLE PROTOTYPE EXPLORER)
   // ============================================================================
   if (selectedGroup) {
     const totalShared = selectedGroup.sharedExpenses.reduce(
@@ -259,27 +640,27 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
     );
 
     return (
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 sm:pt-10 space-y-6">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 sm:pt-10 space-y-6 tm-fade-up">
         {/* Back + Prototype Info */}
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
           <button
             type="button"
             onClick={() => onUpdateViewState({ selectedGroupId: null })}
-            className="inline-flex items-center gap-2 text-sm font-semibold text-[#2563EB] hover:text-[#1D4ED8] cursor-pointer w-fit"
+            className="inline-flex items-center gap-2 text-sm font-semibold text-[#B84A27] hover:text-[#94371A] cursor-pointer w-fit"
           >
             <ArrowLeft className="w-4 h-4" />
             <span>Back to All Travel Groups</span>
           </button>
 
-          <span className="text-xs text-[#64748B]">
+          <span className="text-xs text-[#73645B]">
             Prototype collaboration mode · Simulated members, locations & local photo storage
           </span>
         </div>
 
         {/* Group Hub Banner */}
-        <section className="bg-white border border-[#E6DFD3] rounded-2xl overflow-hidden">
+        <section className="tm-card rounded-2xl overflow-hidden">
           <div className="grid grid-cols-1 lg:grid-cols-12 items-stretch">
-            <div className="lg:col-span-4 aspect-[16/10] lg:aspect-auto bg-[#F4EFE6]">
+            <div className="lg:col-span-4 aspect-[16/10] lg:aspect-auto bg-[#F4EADC]">
               <SafeImage
                 src={selectedGroup.image}
                 alt={selectedGroup.name}
@@ -290,8 +671,8 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
 
             <div className="lg:col-span-8 p-6 sm:p-7 flex flex-col justify-between gap-5">
               <div>
-                <div className="flex flex-wrap items-center gap-2 text-xs text-[#64748B] font-medium">
-                  <span className="font-semibold text-[#1D4ED8]">
+                <div className="flex flex-wrap items-center gap-2 text-xs text-[#73645B] font-medium">
+                  <span className="font-semibold text-[#94371A]">
                     {selectedGroup.destination}
                   </span>
                   <span aria-hidden="true">·</span>
@@ -301,26 +682,26 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                     {selectedGroup.durationDays} Days
                   </span>
                   <span aria-hidden="true">·</span>
-                  <span className="font-mono tabular-nums text-[#0F172A] font-semibold">
-                    ${selectedGroup.budgetPerPerson.toLocaleString()}/person
+                  <span className="font-mono tabular-nums text-[#1F1815] font-semibold">
+                    {formatINR(selectedGroup.budgetPerPerson)}/person
                   </span>
                 </div>
 
-                <h1 className="mt-2 font-display text-2xl sm:text-3xl font-extrabold text-[#0F172A] tracking-tight">
+                <h1 className="mt-2 font-display text-2xl sm:text-3xl font-extrabold text-[#1F1815] tracking-tight">
                   {selectedGroup.name}
                 </h1>
-                <p className="mt-1.5 text-sm text-[#475569] leading-relaxed">
+                <p className="mt-1.5 text-sm text-[#4A3F39] leading-relaxed">
                   {selectedGroup.description}
                 </p>
               </div>
 
               {/* Invitation Code & Action Strip */}
-              <div className="pt-4 border-t border-[#EFE9DD] flex flex-wrap items-center justify-between gap-4">
+              <div className="pt-4 border-t border-[#EFE3D2] flex flex-wrap items-center justify-between gap-4">
                 <div className="flex flex-wrap items-center gap-2.5">
-                  <div className="px-3.5 py-2 rounded-xl bg-[#FAF7F2] border border-[#E6DFD3] flex items-center gap-2.5">
-                    <KeyRound className="w-4 h-4 text-[#2563EB]" />
-                    <span className="text-xs text-[#64748B]">Invite Code:</span>
-                    <span className="font-mono tabular-nums text-sm font-bold text-[#0F172A]">
+                  <div className="px-3.5 py-2 rounded-xl bg-[#FBF6EE] border border-[#E7D9C6] flex items-center gap-2.5">
+                    <KeyRound className="w-4 h-4 text-[#B84A27]" />
+                    <span className="text-xs text-[#73645B]">Invite Code:</span>
+                    <span className="font-mono tabular-nums text-sm font-bold text-[#1F1815]">
                       {selectedGroup.inviteCode}
                     </span>
                   </div>
@@ -328,16 +709,16 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                   <button
                     type="button"
                     onClick={() => handleCopyInviteCode(selectedGroup)}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#E6DFD3] bg-white hover:bg-[#FAF7F2] text-xs font-semibold text-[#0F172A] cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#E7D9C6] bg-white hover:bg-[#FBF6EE] text-xs font-semibold text-[#1F1815] cursor-pointer"
                   >
                     {copiedCodeId === selectedGroup.id ? (
                       <>
-                        <Check className="w-3.5 h-3.5 text-[#15803D]" />
+                        <Check className="w-3.5 h-3.5 text-[#2F6E51]" />
                         <span>Copied</span>
                       </>
                     ) : (
                       <>
-                        <Copy className="w-3.5 h-3.5 text-[#2563EB]" />
+                        <Copy className="w-3.5 h-3.5 text-[#B84A27]" />
                         <span>Copy</span>
                       </>
                     )}
@@ -346,9 +727,9 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                   <button
                     type="button"
                     onClick={() => onRegenerateInviteCode(selectedGroup.id)}
-                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#E6DFD3] bg-white hover:bg-[#FAF7F2] text-xs font-semibold text-[#0F172A] cursor-pointer"
+                    className="inline-flex items-center gap-1.5 px-3 py-2 rounded-xl border border-[#E7D9C6] bg-white hover:bg-[#FBF6EE] text-xs font-semibold text-[#1F1815] cursor-pointer"
                   >
-                    <RefreshCw className="w-3.5 h-3.5 text-[#2563EB]" />
+                    <RefreshCw className="w-3.5 h-3.5 text-[#B84A27]" />
                     <span>New Code</span>
                   </button>
                 </div>
@@ -359,8 +740,8 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                     onClick={() => onToggleJoinGroup(selectedGroup.id)}
                     className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-colors cursor-pointer ${
                       selectedGroup.joined
-                        ? 'bg-[#F0FDF4] text-[#15803D] border border-[#BBF7D0]'
-                        : 'bg-[#2563EB] text-white hover:bg-[#1D4ED8]'
+                        ? 'bg-[#EDF6F0] text-[#2F6E51] border border-[#BBD8C7]'
+                        : 'bg-[#B84A27] text-white hover:bg-[#94371A]'
                     }`}
                   >
                     {selectedGroup.joined && <Check className="w-4 h-4" />}
@@ -378,7 +759,7 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
         <div
           role="tablist"
           aria-label="Travel group workspace tabs"
-          className="flex flex-wrap items-center gap-1.5 p-1.5 bg-white border border-[#E6DFD3] rounded-2xl w-fit"
+          className="flex flex-wrap items-center gap-1.5 p-1.5 tm-card rounded-2xl w-fit"
         >
           {[
             {
@@ -412,8 +793,8 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                 onClick={() => onUpdateViewState({ hubTab: tab.id })}
                 className={`inline-flex items-center gap-2 px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors cursor-pointer ${
                   active
-                    ? 'bg-[#2563EB] text-white'
-                    : 'text-[#475569] hover:text-[#0F172A] hover:bg-[#FAF7F2]'
+                    ? 'bg-[#B84A27] text-white'
+                    : 'text-[#4A3F39] hover:text-[#1F1815] hover:bg-[#FBF6EE]'
                 }`}
               >
                 {tab.icon}
@@ -427,20 +808,20 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
         {hubTab === 'overview' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
             {/* Group Members Roster */}
-            <section className="lg:col-span-6 bg-white border border-[#E6DFD3] rounded-2xl p-6 space-y-5">
+            <section className="lg:col-span-6 tm-card rounded-2xl p-6 space-y-5">
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <h2 className="font-display text-lg font-bold text-[#0F172A]">
+                  <h2 className="font-display text-lg font-bold text-[#1F1815]">
                     Group Members ({selectedGroup.members.length}/{selectedGroup.spotsTotal})
                   </h2>
-                  <p className="text-xs text-[#64748B]">
+                  <p className="text-xs text-[#73645B]">
                     Sample co-travelers and live check-in status
                   </p>
                 </div>
-                <Users className="w-4 h-4 text-[#2563EB]" />
+                <Users className="w-4 h-4 text-[#B84A27]" />
               </div>
 
-              <div className="divide-y divide-[#EFE9DD]">
+              <div className="divide-y divide-[#EFE3D2]">
                 {selectedGroup.members.map((member) => {
                   const isYou = member.name === userName;
                   return (
@@ -449,15 +830,15 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                       className="py-3.5 first:pt-0 last:pb-0 flex items-center justify-between gap-3"
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <div className="w-9 h-9 rounded-full bg-[#EFF6FF] border border-[#BFDBFE] text-[#1D4ED8] font-display text-xs font-bold flex items-center justify-center shrink-0">
+                        <div className="w-9 h-9 rounded-full bg-[#FFF5EB] border border-[#FAD4B8] text-[#94371A] font-display text-xs font-bold flex items-center justify-center shrink-0">
                           {member.initials}
                         </div>
                         <div className="min-w-0">
-                          <p className="text-sm font-semibold text-[#0F172A] truncate">
+                          <p className="text-sm font-semibold text-[#1F1815] truncate">
                             {member.name}
                             {isYou ? ' (You)' : ''}
                           </p>
-                          <p className="text-xs text-[#64748B] truncate">
+                          <p className="text-xs text-[#73645B] truncate">
                             {member.role} · {member.lastCheckIn}
                           </p>
                         </div>
@@ -466,8 +847,8 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                       <span
                         className={`text-xs font-semibold shrink-0 ${
                           member.locationSharingEnabled
-                            ? 'text-[#15803D]'
-                            : 'text-[#64748B]'
+                            ? 'text-[#2F6E51]'
+                            : 'text-[#73645B]'
                         }`}
                       >
                         {member.locationSharingEnabled
@@ -481,22 +862,22 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
             </section>
 
             {/* Shared Cost Splitter */}
-            <section className="lg:col-span-6 bg-white border border-[#E6DFD3] rounded-2xl p-6 space-y-5">
+            <section className="lg:col-span-6 tm-card rounded-2xl p-6 space-y-5">
               <div className="flex items-center justify-between gap-2">
                 <div>
-                  <h2 className="font-display text-lg font-bold text-[#0F172A]">
+                  <h2 className="font-display text-lg font-bold text-[#1F1815]">
                     Shared Expense Ledger
                   </h2>
-                  <p className="text-xs text-[#64748B] tabular-nums">
-                    Pool total: ${totalShared.toLocaleString()} · Est. ${perMemberSplit.toLocaleString()}/member
+                  <p className="text-xs text-[#73645B] tabular-nums">
+                    Pool total: {formatINR(totalShared)} · Est. {formatINR(perMemberSplit)}/member
                   </p>
                 </div>
-                <Wallet className="w-4 h-4 text-[#2563EB]" />
+                <Wallet className="w-4 h-4 text-[#B84A27]" />
               </div>
 
-              <div className="divide-y divide-[#EFE9DD] max-h-60 overflow-y-auto">
+              <div className="divide-y divide-[#EFE3D2] max-h-60 overflow-y-auto">
                 {selectedGroup.sharedExpenses.length === 0 ? (
-                  <p className="py-4 text-sm text-[#64748B]">
+                  <p className="py-4 text-sm text-[#73645B]">
                     No shared expenses logged yet. Add lodging, passes, or group dinners below.
                   </p>
                 ) : (
@@ -506,18 +887,19 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                       className="py-3 first:pt-0 flex items-center justify-between gap-4 text-sm"
                     >
                       <div>
-                        <p className="font-medium text-[#0F172A]">{exp.item}</p>
-                        <p className="text-xs text-[#64748B]">Paid by {exp.paidBy}</p>
+                        <p className="font-medium text-[#1F1815]">{exp.item}</p>
+                        <p className="text-xs text-[#73645B]">Paid by {exp.paidBy}</p>
                       </div>
                       <div className="text-right font-mono tabular-nums">
-                        <p className="font-semibold text-[#0F172A]">
-                          ${exp.totalCost.toLocaleString()}
+                        <p className="font-semibold text-[#1F1815]">
+                          {formatINR(exp.totalCost)}
                         </p>
-                        <p className="text-xs text-[#1D4ED8]">
-                          $
-                          {Math.round(
-                            exp.totalCost /
-                              Math.max(selectedGroup.members.length, 1)
+                        <p className="text-xs text-[#94371A]">
+                          {formatINR(
+                            Math.round(
+                              exp.totalCost /
+                                Math.max(selectedGroup.members.length, 1)
+                            )
                           )}{' '}
                           / ea
                         </p>
@@ -540,26 +922,26 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                   setExpenseItem('');
                   setExpenseCost('');
                 }}
-                className="pt-4 border-t border-[#EFE9DD] flex flex-col sm:flex-row gap-2.5"
+                className="pt-4 border-t border-[#EFE3D2] flex flex-col sm:flex-row gap-2.5"
               >
                 <input
                   type="text"
                   value={expenseItem}
                   onChange={(e) => setExpenseItem(e.target.value)}
                   placeholder="Shared item (e.g. Ferry tickets)"
-                  className="flex-1 px-3 py-2 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm focus:outline-none focus:border-[#2563EB]"
+                  className="flex-1 px-3 py-2 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-sm focus:outline-none focus:border-[#B84A27]"
                 />
                 <input
                   type="number"
                   min={1}
                   value={expenseCost}
                   onChange={(e) => setExpenseCost(e.target.value)}
-                  placeholder="$ Total"
-                  className="w-full sm:w-28 px-3 py-2 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm font-mono tabular-nums focus:outline-none focus:border-[#2563EB]"
+                  placeholder="₹ Total"
+                  className="w-full sm:w-28 px-3 py-2 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-sm font-mono tabular-nums focus:outline-none focus:border-[#B84A27]"
                 />
                 <button
                   type="submit"
-                  className="px-4 py-2 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
+                  className="px-4 py-2 rounded-xl bg-[#B84A27] hover:bg-[#94371A] text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
                 >
                   Add Split
                 </button>
@@ -571,17 +953,17 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
         {/* TAB 2: SHARED TRIP ITINERARY */}
         {hubTab === 'itinerary' && (
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-            <section className="lg:col-span-8 bg-white border border-[#E6DFD3] rounded-2xl p-6 space-y-5">
+            <section className="lg:col-span-8 tm-card rounded-2xl p-6 space-y-5">
               <div>
-                <h2 className="font-display text-lg font-bold text-[#0F172A]">
+                <h2 className="font-display text-lg font-bold text-[#1F1815]">
                   Shared Trip Itinerary · {selectedGroup.destination}
                 </h2>
-                <p className="text-xs text-[#64748B]">
+                <p className="text-xs text-[#73645B]">
                   Group activities synced across all members
                 </p>
               </div>
 
-              <div className="divide-y divide-[#EFE9DD]">
+              <div className="divide-y divide-[#EFE3D2]">
                 {selectedGroup.sharedItinerary
                   .slice()
                   .sort((a, b) => a.dayNumber - b.dayNumber)
@@ -591,8 +973,8 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                       className="py-4 first:pt-0 last:pb-0 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2"
                     >
                       <div>
-                        <div className="flex items-center gap-2 text-xs text-[#64748B] font-medium">
-                          <span className="font-semibold text-[#1D4ED8]">
+                        <div className="flex items-center gap-2 text-xs text-[#73645B] font-medium">
+                          <span className="font-semibold text-[#94371A]">
                             Day {stop.dayNumber}
                           </span>
                           <span aria-hidden="true">·</span>
@@ -600,11 +982,11 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                           <span aria-hidden="true">·</span>
                           <span>Added by {stop.addedBy}</span>
                         </div>
-                        <h3 className="mt-1 font-display text-base font-bold text-[#0F172A]">
+                        <h3 className="mt-1 font-display text-base font-bold text-[#1F1815]">
                           {stop.title}
                         </h3>
-                        <p className="mt-0.5 text-xs text-[#475569] flex items-center gap-1.5">
-                          <MapPin className="w-3.5 h-3.5 text-[#2563EB]" />
+                        <p className="mt-0.5 text-xs text-[#4A3F39] flex items-center gap-1.5">
+                          <MapPin className="w-3.5 h-3.5 text-[#B84A27]" />
                           <span>{stop.location}</span>
                         </p>
                       </div>
@@ -614,11 +996,11 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
             </section>
 
             {/* Add Shared Itinerary Stop */}
-            <section className="lg:col-span-4 bg-white border border-[#E6DFD3] rounded-2xl p-6 h-fit">
-              <h3 className="font-display text-base font-bold text-[#0F172A]">
+            <section className="lg:col-span-4 tm-card rounded-2xl p-6 h-fit">
+              <h3 className="font-display text-base font-bold text-[#1F1815]">
                 Suggest a Group Stop
               </h3>
-              <p className="mt-1 text-xs text-[#64748B]">
+              <p className="mt-1 text-xs text-[#73645B]">
                 Add an activity or meetup point to the shared schedule.
               </p>
 
@@ -628,7 +1010,7 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
               >
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <label className="block text-xs font-semibold text-[#334155] mb-1">
+                    <label className="block text-xs font-semibold text-[#4A3F39] mb-1">
                       Day
                     </label>
                     <input
@@ -637,11 +1019,11 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                       max={selectedGroup.durationDays}
                       value={stopDay}
                       onChange={(e) => setStopDay(Number(e.target.value) || 1)}
-                      className="w-full px-3 py-2 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm font-mono tabular-nums focus:outline-none focus:border-[#2563EB]"
+                      className="w-full px-3 py-2 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-sm font-mono tabular-nums focus:outline-none focus:border-[#B84A27]"
                     />
                   </div>
                   <div>
-                    <label className="block text-xs font-semibold text-[#334155] mb-1">
+                    <label className="block text-xs font-semibold text-[#4A3F39] mb-1">
                       Time Window
                     </label>
                     <input
@@ -649,13 +1031,13 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                       value={stopTime}
                       onChange={(e) => setStopTime(e.target.value)}
                       placeholder="10:00 – 12:00"
-                      className="w-full px-3 py-2 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm font-mono focus:outline-none focus:border-[#2563EB]"
+                      className="w-full px-3 py-2 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-sm font-mono focus:outline-none focus:border-[#B84A27]"
                     />
                   </div>
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-[#334155] mb-1">
+                  <label className="block text-xs font-semibold text-[#4A3F39] mb-1">
                     Activity Title
                   </label>
                   <input
@@ -664,12 +1046,12 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                     value={stopTitle}
                     onChange={(e) => setStopTitle(e.target.value)}
                     placeholder="e.g. Sunset Ferry Pier Meetup"
-                    className="w-full px-3 py-2 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm focus:outline-none focus:border-[#2563EB]"
+                    className="w-full px-3 py-2 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-sm focus:outline-none focus:border-[#B84A27]"
                   />
                 </div>
 
                 <div>
-                  <label className="block text-xs font-semibold text-[#334155] mb-1">
+                  <label className="block text-xs font-semibold text-[#4A3F39] mb-1">
                     Location / Landmark
                   </label>
                   <input
@@ -678,13 +1060,13 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                     value={stopLocation}
                     onChange={(e) => setStopLocation(e.target.value)}
                     placeholder="e.g. Pier 4 Waterfront"
-                    className="w-full px-3 py-2 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm focus:outline-none focus:border-[#2563EB]"
+                    className="w-full px-3 py-2 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-sm focus:outline-none focus:border-[#B84A27]"
                   />
                 </div>
 
                 <button
                   type="submit"
-                  className="w-full py-2.5 px-4 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold transition-colors cursor-pointer"
+                  className="w-full py-2.5 px-4 rounded-xl bg-[#B84A27] hover:bg-[#94371A] text-white text-sm font-semibold transition-colors cursor-pointer"
                 >
                   Add to Shared Itinerary
                 </button>
@@ -710,17 +1092,17 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
         {hubTab === 'gallery' && (
           <div className="space-y-6">
             {/* Upload Trip Picture Panel */}
-            <section className="bg-white border border-[#E6DFD3] rounded-2xl p-6 space-y-4">
+            <section className="tm-card rounded-2xl p-6 space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                 <div>
-                  <h2 className="font-display text-lg font-bold text-[#0F172A]">
+                  <h2 className="font-display text-lg font-bold text-[#1F1815]">
                     Shared Trip Photo Gallery
                   </h2>
-                  <p className="text-xs text-[#64748B]">
+                  <p className="text-xs text-[#73645B]">
                     Upload photos from your device or add a simulated prototype snapshot for the group.
                   </p>
                 </div>
-                <span className="text-xs text-[#64748B] font-mono tabular-nums">
+                <span className="text-xs text-[#73645B] font-mono tabular-nums">
                   {selectedGroup.photos.length} photo
                   {selectedGroup.photos.length === 1 ? '' : 's'}
                 </span>
@@ -731,16 +1113,16 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                 className="grid grid-cols-1 md:grid-cols-12 gap-4 items-end pt-2"
               >
                 <div className="md:col-span-4">
-                  <label className="block text-xs font-semibold text-[#334155] mb-1.5">
+                  <label className="block text-xs font-semibold text-[#4A3F39] mb-1.5">
                     Select Image File (Optional)
                   </label>
-                  <label className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-dashed border-[#CBD5E1] bg-[#FAF7F2] hover:bg-[#F4EFE6] text-xs text-[#334155] cursor-pointer">
+                  <label className="flex items-center justify-between gap-2 px-3.5 py-2.5 rounded-xl border border-dashed border-[#DFC3A6] bg-[#FBF6EE] hover:bg-[#F4EADC] text-xs text-[#4A3F39] cursor-pointer">
                     <span className="truncate">
                       {selectedFile
                         ? selectedFile.name
                         : 'Choose photo or use sample preset'}
                     </span>
-                    <Upload className="w-4 h-4 text-[#2563EB] shrink-0" />
+                    <Upload className="w-4 h-4 text-[#B84A27] shrink-0" />
                     <input
                       ref={fileInputRef}
                       type="file"
@@ -757,7 +1139,7 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                   <div className="md:col-span-3">
                     <label
                       htmlFor="sample-photo-preset"
-                      className="block text-xs font-semibold text-[#334155] mb-1.5"
+                      className="block text-xs font-semibold text-[#4A3F39] mb-1.5"
                     >
                       Sample Photo Preset
                     </label>
@@ -765,7 +1147,7 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                       id="sample-photo-preset"
                       value={samplePhotoUrl}
                       onChange={(e) => setSamplePhotoUrl(e.target.value)}
-                      className="w-full px-3 py-2.5 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-xs text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
+                      className="w-full px-3 py-2.5 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-xs text-[#1F1815] focus:outline-none focus:border-[#B84A27]"
                     >
                       {SAMPLE_SNAPSHOT_CHOICES.map((choice) => (
                         <option key={choice.label} value={choice.url}>
@@ -779,7 +1161,7 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                 <div className={selectedFile ? 'md:col-span-4' : 'md:col-span-3'}>
                   <label
                     htmlFor="photo-caption-input"
-                    className="block text-xs font-semibold text-[#334155] mb-1.5"
+                    className="block text-xs font-semibold text-[#4A3F39] mb-1.5"
                   >
                     Caption
                   </label>
@@ -789,7 +1171,7 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                     value={photoCaption}
                     onChange={(e) => setPhotoCaption(e.target.value)}
                     placeholder="e.g. Golden hour overlook walk"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-xs text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
+                    className="w-full px-3.5 py-2.5 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-xs text-[#1F1815] focus:outline-none focus:border-[#B84A27]"
                   />
                 </div>
 
@@ -798,7 +1180,7 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                     aria-label="Day label"
                     value={photoDayLabel}
                     onChange={(e) => setPhotoDayLabel(e.target.value)}
-                    className="w-24 px-2.5 py-2.5 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-xs font-semibold text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
+                    className="w-24 px-2.5 py-2.5 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-xs font-semibold text-[#1F1815] focus:outline-none focus:border-[#B84A27]"
                   >
                     {Array.from({ length: selectedGroup.durationDays }).map(
                       (_, idx) => (
@@ -812,7 +1194,7 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                   <button
                     type="submit"
                     disabled={uploadingPhoto}
-                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
+                    className="flex-1 inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#B84A27] hover:bg-[#94371A] text-white text-xs font-semibold whitespace-nowrap cursor-pointer"
                   >
                     <ImageIcon className="w-3.5 h-3.5" />
                     <span>{uploadingPhoto ? 'Adding...' : 'Upload'}</span>
@@ -828,9 +1210,9 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                   key={photo.id}
                   type="button"
                   onClick={() => setLightboxPhoto(photo)}
-                  className="bg-white border border-[#E6DFD3] rounded-2xl overflow-hidden text-left hover:border-[#93C5FD] transition-colors cursor-pointer flex flex-col"
+                  className="tm-card rounded-2xl overflow-hidden text-left hover:border-[#FAD4B8] transition-colors cursor-pointer flex flex-col"
                 >
-                  <div className="aspect-[4/3] w-full bg-[#F4EFE6] overflow-hidden">
+                  <div className="aspect-[4/3] w-full bg-[#F4EADC] overflow-hidden">
                     <SafeImage
                       src={photo.imageUrl}
                       alt={photo.caption}
@@ -839,16 +1221,16 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                     />
                   </div>
                   <div className="p-4 space-y-1.5">
-                    <div className="flex items-center justify-between text-xs text-[#64748B]">
-                      <span className="font-semibold text-[#1D4ED8]">
+                    <div className="flex items-center justify-between text-xs text-[#73645B]">
+                      <span className="font-semibold text-[#94371A]">
                         {photo.dayLabel}
                       </span>
                       <span>{photo.uploadedAt}</span>
                     </div>
-                    <p className="text-sm font-semibold text-[#0F172A] line-clamp-2">
+                    <p className="text-sm font-semibold text-[#1F1815] line-clamp-2">
                       {photo.caption}
                     </p>
-                    <p className="text-xs text-[#64748B]">
+                    <p className="text-xs text-[#73645B]">
                       Uploaded by {photo.uploadedBy}
                     </p>
                   </div>
@@ -869,9 +1251,9 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="bg-white border border-[#E6DFD3] rounded-2xl max-w-3xl w-full overflow-hidden"
+              className="tm-card rounded-2xl max-w-3xl w-full overflow-hidden"
             >
-              <div className="relative bg-[#0F172A] aspect-[16/10]">
+              <div className="relative bg-[#1F1815] aspect-[16/10]">
                 <SafeImage
                   src={lightboxPhoto.imageUrl}
                   alt={lightboxPhoto.caption}
@@ -882,21 +1264,21 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                   type="button"
                   onClick={() => setLightboxPhoto(null)}
                   aria-label="Close photo viewer"
-                  className="absolute top-3 right-3 w-9 h-9 rounded-full bg-white/95 text-[#0F172A] flex items-center justify-center hover:bg-white cursor-pointer"
+                  className="absolute top-3 right-3 w-9 h-9 rounded-full bg-white/95 text-[#1F1815] flex items-center justify-center hover:bg-white cursor-pointer"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
               <div className="p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                 <div>
-                  <p className="text-xs font-semibold text-[#1D4ED8]">
+                  <p className="text-xs font-semibold text-[#94371A]">
                     {lightboxPhoto.dayLabel} · {lightboxPhoto.uploadedAt}
                   </p>
-                  <p className="mt-1 text-base font-bold text-[#0F172A]">
+                  <p className="mt-1 text-base font-bold text-[#1F1815]">
                     {lightboxPhoto.caption}
                   </p>
                 </div>
-                <span className="text-xs text-[#64748B]">
+                <span className="text-xs text-[#73645B]">
                   Shared by {lightboxPhoto.uploadedBy}
                 </span>
               </div>
@@ -908,55 +1290,74 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
   }
 
   // ============================================================================
-  // GROUPS DIRECTORY VIEW
+  // GROUPS DIRECTORY VIEW (SAMPLE PROTOTYPE EXPLORER)
   // ============================================================================
   return (
-    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 sm:pt-10 space-y-8">
-      <div className="flex flex-col md:flex-row md:items-end md:justify-between gap-4">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 sm:pt-10 space-y-8 tm-fade-up">
+      <div className="flex flex-col lg:flex-row lg:items-end lg:justify-between gap-4">
         <div className="max-w-2xl">
-          <p className="text-sm font-semibold text-[#2563EB]">
-            Shared Budgets & Co-Travel
+          <p className="text-sm font-semibold text-[#B84A27]">
+            Interactive Prototype Explorer
           </p>
-          <h1 className="mt-1 font-display text-3xl sm:text-4xl font-extrabold text-[#0F172A] tracking-tight">
-            Travel Groups
+          <h1 className="mt-1 font-display text-3xl sm:text-4xl font-extrabold text-[#1F1815] tracking-tight">
+            Travel Groups (Sample Demo)
           </h1>
-          <p className="mt-1.5 text-sm sm:text-base text-[#475569]">
-            Create a trip group, share an invitation code, coordinate on a shared group map, and collect trip memories in one gallery.
+          <p className="mt-1.5 text-sm sm:text-base text-[#4A3F39]">
+            Preview simulated trip groups, map check-in toggles, and gallery layouts locally—or switch to Collaborative Trips for live friend invites.
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setShowCreateModal(true)}
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer w-fit"
-        >
-          <Plus className="w-4 h-4" />
-          <span>Create Trip Group</span>
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="inline-flex items-center gap-1 p-1 bg-white border border-[#E7D9C6] rounded-xl w-fit">
+            <button
+              type="button"
+              onClick={() => onUpdateViewState({ mode: 'collab' })}
+              className="px-3.5 py-2 rounded-lg text-xs font-semibold text-[#4A3F39] hover:text-[#1F1815] cursor-pointer whitespace-nowrap"
+            >
+              Collaborative Trips ({trips.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => onUpdateViewState({ mode: 'demo' })}
+              className="px-3.5 py-2 rounded-lg text-xs font-semibold bg-[#B84A27] text-white cursor-pointer whitespace-nowrap"
+            >
+              Sample Group Explorer
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setShowCreateModal(true)}
+            className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-[#1F1815] hover:bg-[#3A2D27] text-white text-sm font-semibold whitespace-nowrap shrink-0 transition-colors cursor-pointer w-fit"
+          >
+            <Plus className="w-4 h-4" />
+            <span>Create Demo Group</span>
+          </button>
+        </div>
       </div>
 
       {/* Prototype Transparency Note */}
-      <div className="px-4 py-3 rounded-xl bg-[#F4EFE6] border border-[#E6DFD3] flex items-start sm:items-center gap-2.5 text-xs text-[#475569]">
-        <Info className="w-4 h-4 text-[#2563EB] shrink-0 mt-0.5 sm:mt-0" />
+      <div className="px-4 py-3 rounded-xl bg-[#F4EADC] border border-[#E7D9C6] flex items-start sm:items-center gap-2.5 text-xs text-[#4A3F39]">
+        <Info className="w-4 h-4 text-[#B84A27] shrink-0 mt-0.5 sm:mt-0" />
         <span>
-          <strong className="text-[#0F172A]">Prototype Mode:</strong> Co-traveler rosters, shared map pins, and invitation codes run on simulated sample data locally while keeping clean adapter boundaries for future real-time sync and cloud photo storage.
+          <strong className="text-[#1F1815]">Prototype Mode:</strong> Co-traveler rosters, shared map pins, and invitation codes run on simulated sample data locally while keeping clean adapter boundaries for future real-time sync and cloud photo storage.
         </span>
       </div>
 
       {/* Join Trip via Invitation Code Bar */}
-      <section className="bg-white border border-[#E6DFD3] rounded-2xl p-5 sm:p-6">
+      <section className="tm-card rounded-2xl p-5 sm:p-6">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
           <div className="lg:col-span-5">
-            <h2 className="font-display text-base font-bold text-[#0F172A] flex items-center gap-2">
-              <KeyRound className="w-4 h-4 text-[#2563EB]" />
+            <h2 className="font-display text-base font-bold text-[#1F1815] flex items-center gap-2">
+              <KeyRound className="w-4 h-4 text-[#B84A27]" />
               <span>Join a Trip with Invitation Code</span>
             </h2>
-            <p className="mt-1 text-xs text-[#64748B]">
+            <p className="mt-1 text-xs text-[#73645B]">
               Try sample codes:{' '}
               <button
                 type="button"
                 onClick={() => setInviteInput('TM-AMA-7410')}
-                className="font-mono font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+                className="font-mono font-semibold text-[#94371A] hover:underline cursor-pointer"
               >
                 TM-AMA-7410
               </button>
@@ -964,7 +1365,7 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
               <button
                 type="button"
                 onClick={() => setInviteInput('TM-UBD-5298')}
-                className="font-mono font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+                className="font-mono font-semibold text-[#94371A] hover:underline cursor-pointer"
               >
                 TM-UBD-5298
               </button>
@@ -972,7 +1373,7 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
               <button
                 type="button"
                 onClick={() => setInviteInput('TM-LIS-3064')}
-                className="font-mono font-semibold text-[#1D4ED8] hover:underline cursor-pointer"
+                className="font-mono font-semibold text-[#94371A] hover:underline cursor-pointer"
               >
                 TM-LIS-3064
               </button>
@@ -992,11 +1393,11 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
               }}
               placeholder="Enter invitation code (e.g. TM-AMA-7410)"
               aria-label="Group invitation code"
-              className="flex-1 px-4 py-2.5 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm font-mono uppercase text-[#0F172A] focus:outline-none focus:border-[#2563EB] focus:bg-white"
+              className="flex-1 px-4 py-2.5 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-sm font-mono uppercase text-[#1F1815] focus:outline-none focus:border-[#B84A27] focus:bg-white"
             />
             <button
               type="submit"
-              className="px-5 py-2.5 rounded-xl bg-[#0F172A] hover:bg-[#1E293B] text-white text-sm font-semibold whitespace-nowrap cursor-pointer transition-colors"
+              className="px-5 py-2.5 rounded-xl bg-[#1F1815] hover:bg-[#3A2D27] text-white text-sm font-semibold whitespace-nowrap cursor-pointer transition-colors"
             >
               Join by Code
             </button>
@@ -1011,14 +1412,14 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
       </section>
 
       {/* Filter Tabs */}
-      <div className="inline-flex items-center gap-1 p-1 bg-white border border-[#E6DFD3] rounded-xl">
+      <div className="inline-flex items-center gap-1 p-1 bg-white border border-[#E7D9C6] rounded-xl">
         <button
           type="button"
           onClick={() => onUpdateViewState({ filter: 'all' })}
           className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
             filter === 'all'
-              ? 'bg-[#2563EB] text-white'
-              : 'text-[#475569] hover:text-[#0F172A]'
+              ? 'bg-[#B84A27] text-white'
+              : 'text-[#4A3F39] hover:text-[#1F1815]'
           }`}
         >
           All Groups ({groups.length})
@@ -1028,8 +1429,8 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
           onClick={() => onUpdateViewState({ filter: 'joined' })}
           className={`px-4 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
             filter === 'joined'
-              ? 'bg-[#2563EB] text-white'
-              : 'text-[#475569] hover:text-[#0F172A]'
+              ? 'bg-[#B84A27] text-white'
+              : 'text-[#4A3F39] hover:text-[#1F1815]'
           }`}
         >
           My Joined Groups ({groups.filter((g) => g.joined).length})
@@ -1038,17 +1439,17 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
 
       {/* Groups Grid */}
       {displayedGroups.length === 0 ? (
-        <div className="bg-white border border-[#E6DFD3] rounded-2xl p-10 text-center">
-          <p className="font-display text-lg font-bold text-[#0F172A]">
+        <div className="tm-card rounded-2xl p-10 text-center">
+          <p className="font-display text-lg font-bold text-[#1F1815]">
             You haven’t joined any travel groups yet
           </p>
-          <p className="mt-1 text-sm text-[#475569]">
+          <p className="mt-1 text-sm text-[#4A3F39]">
             Enter an invitation code above, browse open groups, or create your own group trip.
           </p>
           <button
             type="button"
             onClick={() => onUpdateViewState({ filter: 'all' })}
-            className="mt-4 px-5 py-2.5 rounded-xl bg-[#2563EB] text-white text-sm font-semibold cursor-pointer"
+            className="mt-4 px-5 py-2.5 rounded-xl bg-[#B84A27] text-white text-sm font-semibold cursor-pointer"
           >
             Browse All Groups
           </button>
@@ -1060,9 +1461,9 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
             return (
               <article
                 key={group.id}
-                className="bg-white border border-[#E6DFD3] rounded-2xl overflow-hidden flex flex-col"
+                className="tm-card rounded-2xl overflow-hidden flex flex-col"
               >
-                <div className="aspect-[16/9] bg-[#F4EFE6] overflow-hidden">
+                <div className="aspect-[16/9] bg-[#F4EADC] overflow-hidden">
                   <SafeImage
                     src={group.image}
                     alt={group.name}
@@ -1073,52 +1474,52 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
 
                 <div className="p-6 flex-1 flex flex-col justify-between">
                   <div>
-                    <div className="flex items-center justify-between gap-2 text-xs text-[#64748B] font-medium">
+                    <div className="flex items-center justify-between gap-2 text-xs text-[#73645B] font-medium">
                       <span>
                         {group.destination} · {group.durationDays} Days
                       </span>
-                      <span className="font-mono tabular-nums text-[#1D4ED8] font-semibold">
-                        ${group.budgetPerPerson.toLocaleString()} / person
+                      <span className="font-mono tabular-nums text-[#94371A] font-semibold">
+                        {formatINR(group.budgetPerPerson)} / person
                       </span>
                     </div>
 
-                    <h2 className="mt-2 font-display text-xl font-bold text-[#0F172A]">
+                    <h2 className="mt-2 font-display text-xl font-bold text-[#1F1815]">
                       {group.name}
                     </h2>
-                    <p className="mt-1 text-xs font-medium text-[#2563EB]">
+                    <p className="mt-1 text-xs font-medium text-[#B84A27]">
                       {group.vibe}
                     </p>
-                    <p className="mt-2 text-sm text-[#475569] leading-relaxed">
+                    <p className="mt-2 text-sm text-[#4A3F39] leading-relaxed">
                       {group.description}
                     </p>
 
-                    <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-[#64748B]">
+                    <div className="mt-4 flex flex-wrap items-center gap-x-5 gap-y-1.5 text-xs text-[#73645B]">
                       <span className="inline-flex items-center gap-1.5">
-                        <Calendar className="w-3.5 h-3.5 text-[#2563EB]" />
+                        <Calendar className="w-3.5 h-3.5 text-[#B84A27]" />
                         {group.dates}
                       </span>
                       <span className="inline-flex items-center gap-1.5">
-                        <Train className="w-3.5 h-3.5 text-[#2563EB]" />
+                        <Train className="w-3.5 h-3.5 text-[#B84A27]" />
                         {group.transportation}
                       </span>
                       <span className="inline-flex items-center gap-1.5 tabular-nums">
-                        <Users className="w-3.5 h-3.5 text-[#2563EB]" />
+                        <Users className="w-3.5 h-3.5 text-[#B84A27]" />
                         {group.spotsFilled}/{group.spotsTotal} spots ({spotsLeft} left)
                       </span>
                     </div>
                   </div>
 
-                  <div className="mt-6 pt-4 border-t border-[#EFE9DD] flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2 text-xs text-[#475569]">
-                      <KeyRound className="w-3.5 h-3.5 text-[#2563EB]" />
+                  <div className="mt-6 pt-4 border-t border-[#EFE3D2] flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2 text-xs text-[#4A3F39]">
+                      <KeyRound className="w-3.5 h-3.5 text-[#B84A27]" />
                       <span>Code:</span>
-                      <span className="font-mono font-bold text-[#0F172A]">
+                      <span className="font-mono font-bold text-[#1F1815]">
                         {group.inviteCode}
                       </span>
                       <button
                         type="button"
                         onClick={() => handleCopyInviteCode(group)}
-                        className="text-[#2563EB] hover:underline font-semibold cursor-pointer"
+                        className="text-[#B84A27] hover:underline font-semibold cursor-pointer"
                       >
                         {copiedCodeId === group.id ? 'Copied' : 'Copy'}
                       </button>
@@ -1133,7 +1534,7 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                             hubTab: 'overview',
                           });
                         }}
-                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] hover:bg-[#F4EFE6] text-xs font-semibold text-[#0F172A] transition-colors cursor-pointer"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] hover:bg-[#F4EADC] text-xs font-semibold text-[#1F1815] transition-colors cursor-pointer"
                       >
                         <span>Open Group Hub</span>
                       </button>
@@ -1143,8 +1544,8 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                         onClick={() => onToggleJoinGroup(group.id)}
                         className={`inline-flex items-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold transition-colors cursor-pointer ${
                           group.joined
-                            ? 'bg-[#F0FDF4] text-[#15803D] border border-[#BBF7D0] hover:bg-[#DCFCE7]'
-                            : 'bg-[#2563EB] text-white hover:bg-[#1D4ED8]'
+                            ? 'bg-[#EDF6F0] text-[#2F6E51] border border-[#BBD8C7] hover:bg-[#D8E9DF]'
+                            : 'bg-[#B84A27] text-white hover:bg-[#94371A]'
                         }`}
                       >
                         {group.joined && <Check className="w-3.5 h-3.5" />}
@@ -1171,14 +1572,14 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleCreateSubmit}
-            className="bg-white border border-[#E6DFD3] rounded-2xl max-w-xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto"
+            className="bg-white border border-[#E7D9C6] rounded-2xl max-w-xl w-full p-6 space-y-4 max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-start justify-between gap-4">
               <div>
-                <p className="text-xs font-semibold text-[#2563EB]">
+                <p className="text-xs font-semibold text-[#B84A27]">
                   New Group Trip + Auto Invite Code
                 </p>
-                <h3 className="font-display text-xl font-bold text-[#0F172A]">
+                <h3 className="font-display text-xl font-bold text-[#1F1815]">
                   Create a Travel Group
                 </h3>
               </div>
@@ -1186,7 +1587,7 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                 type="button"
                 onClick={() => setShowCreateModal(false)}
                 aria-label="Close modal"
-                className="w-9 h-9 rounded-xl border border-[#E6DFD3] flex items-center justify-center hover:bg-[#FAF7F2] cursor-pointer"
+                className="w-9 h-9 rounded-xl border border-[#E7D9C6] flex items-center justify-center hover:bg-[#FBF6EE] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -1194,7 +1595,7 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-[#334155] mb-1">
+                <label className="block text-xs font-semibold text-[#4A3F39] mb-1">
                   Group Name
                 </label>
                 <input
@@ -1203,12 +1604,12 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                   value={groupName}
                   onChange={(e) => setGroupName(e.target.value)}
                   placeholder="e.g. Northern Spain Rail & Tapas Week"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm focus:outline-none focus:border-[#2563EB]"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-sm focus:outline-none focus:border-[#B84A27]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#334155] mb-1">
+                <label className="block text-xs font-semibold text-[#4A3F39] mb-1">
                   Destination
                 </label>
                 <input
@@ -1217,36 +1618,36 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                   value={destination}
                   onChange={(e) => setDestination(e.target.value)}
                   placeholder="e.g. San Sebastián, Spain"
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm focus:outline-none focus:border-[#2563EB]"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-sm focus:outline-none focus:border-[#B84A27]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#334155] mb-1">
+                <label className="block text-xs font-semibold text-[#4A3F39] mb-1">
                   Starting City
                 </label>
                 <input
                   type="text"
                   value={startingCity}
                   onChange={(e) => setStartingCity(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm focus:outline-none focus:border-[#2563EB]"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-sm focus:outline-none focus:border-[#B84A27]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#334155] mb-1">
+                <label className="block text-xs font-semibold text-[#4A3F39] mb-1">
                   Dates
                 </label>
                 <input
                   type="text"
                   value={dates}
                   onChange={(e) => setDates(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm focus:outline-none focus:border-[#2563EB]"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-sm focus:outline-none focus:border-[#B84A27]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#334155] mb-1">
+                <label className="block text-xs font-semibold text-[#4A3F39] mb-1">
                   Duration (Days)
                 </label>
                 <input
@@ -1255,25 +1656,26 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                   max={14}
                   value={durationDays}
                   onChange={(e) => setDurationDays(Number(e.target.value) || 4)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm font-mono tabular-nums focus:outline-none focus:border-[#2563EB]"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-sm font-mono tabular-nums focus:outline-none focus:border-[#B84A27]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#334155] mb-1">
-                  Budget Per Person (USD)
+                <label className="block text-xs font-semibold text-[#4A3F39] mb-1">
+                  Budget Per Person (INR ₹)
                 </label>
                 <input
                   type="number"
-                  min={200}
+                  min={1000}
+                  step={500}
                   value={budgetPerPerson}
-                  onChange={(e) => setBudgetPerPerson(Number(e.target.value) || 800)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm font-mono tabular-nums focus:outline-none focus:border-[#2563EB]"
+                  onChange={(e) => setBudgetPerPerson(Number(e.target.value) || 25000)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-sm font-mono tabular-nums focus:outline-none focus:border-[#B84A27]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#334155] mb-1">
+                <label className="block text-xs font-semibold text-[#4A3F39] mb-1">
                   Transport Mode
                 </label>
                 <select
@@ -1281,7 +1683,7 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                   onChange={(e) =>
                     setTransportation(e.target.value as TransportMode)
                   }
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm focus:outline-none focus:border-[#2563EB]"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-sm focus:outline-none focus:border-[#B84A27]"
                 >
                   <option value="Flight">Flight</option>
                   <option value="High-Speed Train">High-Speed Train</option>
@@ -1292,7 +1694,7 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#334155] mb-1">
+                <label className="block text-xs font-semibold text-[#4A3F39] mb-1">
                   Group Size (Max Spots)
                 </label>
                 <input
@@ -1305,24 +1707,24 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                       Math.min(Math.max(Number(e.target.value) || 4, 2), 16)
                     )
                   }
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm font-mono tabular-nums focus:outline-none focus:border-[#2563EB]"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-sm font-mono tabular-nums focus:outline-none focus:border-[#B84A27]"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#334155] mb-1">
+                <label className="block text-xs font-semibold text-[#4A3F39] mb-1">
                   Trip Vibe & Focus
                 </label>
                 <input
                   type="text"
                   value={vibe}
                   onChange={(e) => setVibe(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm focus:outline-none focus:border-[#2563EB]"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-sm focus:outline-none focus:border-[#B84A27]"
                 />
               </div>
 
               <div className="sm:col-span-2">
-                <label className="block text-xs font-semibold text-[#334155] mb-1">
+                <label className="block text-xs font-semibold text-[#4A3F39] mb-1">
                   Description
                 </label>
                 <textarea
@@ -1330,7 +1732,7 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder="Describe lodging plan, pace, and how shared costs are split..."
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm focus:outline-none focus:border-[#2563EB]"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-sm focus:outline-none focus:border-[#B84A27]"
                 />
               </div>
             </div>
@@ -1339,13 +1741,13 @@ export const TravelGroupsPage: React.FC<TravelGroupsPageProps> = ({
               <button
                 type="button"
                 onClick={() => setShowCreateModal(false)}
-                className="px-4 py-2.5 rounded-xl border border-[#E6DFD3] text-sm font-semibold text-[#475569] cursor-pointer"
+                className="px-4 py-2.5 rounded-xl border border-[#E7D9C6] text-sm font-semibold text-[#4A3F39] cursor-pointer"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-5 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold cursor-pointer"
+                className="px-5 py-2.5 rounded-xl bg-[#B84A27] hover:bg-[#94371A] text-white text-sm font-semibold cursor-pointer"
               >
                 Create & Generate Invite Code
               </button>

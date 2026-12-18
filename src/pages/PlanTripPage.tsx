@@ -30,6 +30,7 @@ import type {
 } from '../types/travel';
 import { SAMPLE_LOCATIONS } from '../data/sampleTravelData';
 import { calculateDynamicTripBudget } from '../utils/budgetCalculator';
+import { formatINR, formatSignedINR, INR_PRICING_DISCLOSURE } from '../utils/currency';
 import { LocationAutocomplete } from '../components/LocationAutocomplete';
 import { PlannerWorkspaceBar } from '../components/PlannerWorkspaceBar';
 import { TripPlanView } from '../components/TripPlanView';
@@ -177,27 +178,52 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
 }) => {
   const [stepError, setStepError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadingElapsedSec, setLoadingElapsedSec] = useState(0);
   const [isRefining, setIsRefining] = useState(false);
   const [activeActionLabel, setActiveActionLabel] = useState<string | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
   const [budgetInputText, setBudgetInputText] = useState(String(draft.budgetPerPerson));
   const planResultRef = React.useRef<HTMLDivElement>(null);
+  const loadingSectionRef = React.useRef<HTMLDivElement>(null);
+  const isGeneratingRef = React.useRef(false);
+  const isRefiningRef = React.useRef(false);
+  const generateAbortRef = React.useRef<AbortController | null>(null);
+  const refineAbortRef = React.useRef<AbortController | null>(null);
 
   React.useEffect(() => {
     setBudgetInputText(String(draft.budgetPerPerson));
   }, [draft.budgetPerPerson]);
 
+  React.useEffect(() => {
+    if (!loading) {
+      setLoadingElapsedSec(0);
+      return;
+    }
+    const timer = window.setInterval(() => {
+      setLoadingElapsedSec((s) => s + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [loading]);
+
+  React.useEffect(() => {
+    return () => {
+      generateAbortRef.current?.abort();
+      refineAbortRef.current?.abort();
+    };
+  }, []);
+
   const budgetSummary = useMemo(() => calculateDynamicTripBudget(draft), [draft]);
 
   const currentStep = draft.step;
-  const sliderMin = Math.max(40, Math.floor(budgetSummary.minimumBudgetPerPerson * 0.4));
+  const sliderMin = Math.max(2000, Math.floor(budgetSummary.minimumBudgetPerPerson * 0.4));
   const sliderMax = Math.max(
-    3000,
+    250000,
     Math.ceil(budgetSummary.minimumBudgetPerPerson * 3.8),
     draft.budgetPerPerson
   );
 
   const goToStep = (targetStep: number) => {
+    if (isGeneratingRef.current || loading) return;
     setStepError(null);
     onUpdateDraft((prev) => ({
       ...prev,
@@ -231,8 +257,8 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
     }
 
     if (currentStep === 4) {
-      if (!draft.budgetPerPerson || draft.budgetPerPerson < 20) {
-        setStepError('Please enter a budget per person of at least $20.');
+      if (!draft.budgetPerPerson || draft.budgetPerPerson < 1000) {
+        setStepError('Please enter a budget per person of at least ₹1,000.');
         return;
       }
     }
@@ -296,7 +322,16 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
     });
   };
 
+  const handleCancelGeneration = () => {
+    generateAbortRef.current?.abort();
+    generateAbortRef.current = null;
+    isGeneratingRef.current = false;
+    setLoading(false);
+  };
+
   const handleGenerateTrip = async () => {
+    if (isGeneratingRef.current || loading) return;
+
     setStepError(null);
     setApiError(null);
 
@@ -306,11 +341,27 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
       return;
     }
 
+    isGeneratingRef.current = true;
     setLoading(true);
+    setLoadingElapsedSec(0);
+
+    const controller = new AbortController();
+    generateAbortRef.current = controller;
+    let didTimeout = false;
+    const timeoutId = window.setTimeout(() => {
+      didTimeout = true;
+      controller.abort();
+    }, 48000);
+
+    window.setTimeout(() => {
+      loadingSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 40);
+
     try {
       const response = await fetch('/api/trips/generate', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           startingLocation: draft.startingLocation.trim(),
           destination: draft.destination.trim(),
@@ -342,19 +393,37 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
         }),
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error(data.error || 'Unable to generate your travel plan.');
+        throw new Error(
+          typeof data?.error === 'string' && data.error
+            ? data.error
+            : 'Unable to generate your travel plan right now. Please try again.'
+        );
       }
 
       onSetGeneratedPlan(data as TravelPlanResult, false);
-      setTimeout(() => {
+      window.setTimeout(() => {
         planResultRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
       }, 60);
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Something went wrong.';
-      setApiError(msg);
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        if (didTimeout) {
+          setApiError(
+            'Creating your trip took longer than expected and timed out. Your details are saved—please click Try Again.'
+          );
+        }
+      } else {
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Something went wrong while building your itinerary. Please try again.';
+        setApiError(msg);
+      }
     } finally {
+      window.clearTimeout(timeoutId);
+      generateAbortRef.current = null;
+      isGeneratingRef.current = false;
       setLoading(false);
     }
   };
@@ -364,7 +433,9 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
     actionType: 'regenerate' | 'cheaper' | 'activities' | 'prompt',
     overrideDraft?: PlannerDraftState
   ) => {
-    if (!generatedPlan) return;
+    if (!generatedPlan || isRefiningRef.current || isGeneratingRef.current) return;
+
+    isRefiningRef.current = true;
     setApiError(null);
     setIsRefining(true);
     setActiveActionLabel(actionType);
@@ -374,10 +445,19 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
       ? calculateDynamicTripBudget(overrideDraft)
       : budgetSummary;
 
+    const controller = new AbortController();
+    refineAbortRef.current = controller;
+    let didTimeout = false;
+    const timeoutId = window.setTimeout(() => {
+      didTimeout = true;
+      controller.abort();
+    }, 48000);
+
     try {
       const response = await fetch('/api/trips/refine', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
+        signal: controller.signal,
         body: JSON.stringify({
           currentPlan: generatedPlan,
           instruction,
@@ -401,9 +481,13 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
         }),
       });
 
-      const data = await response.json();
+      const data = await response.json().catch(() => ({}));
       if (!response.ok) {
-        throw new Error(data.error || 'Unable to update your travel plan.');
+        throw new Error(
+          typeof data?.error === 'string' && data.error
+            ? data.error
+            : 'Unable to update your travel plan. Please try again.'
+        );
       }
 
       onSetGeneratedPlan(
@@ -414,9 +498,18 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
         false
       );
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'Something went wrong.';
-      setApiError(msg);
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        if (didTimeout) {
+          setApiError('Updating your itinerary timed out. Please try again.');
+        }
+      } else {
+        const msg = err instanceof Error ? err.message : 'Something went wrong.';
+        setApiError(msg);
+      }
     } finally {
+      window.clearTimeout(timeoutId);
+      refineAbortRef.current = null;
+      isRefiningRef.current = false;
       setIsRefining(false);
       setActiveActionLabel(null);
     }
@@ -465,28 +558,29 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
   const progressPercent = Math.round((currentStep / STEPS.length) * 100);
 
   return (
-    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 sm:pt-10 space-y-8">
+    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 sm:pt-10 space-y-8 tm-fade-up">
       {/* Page Intro */}
       <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-4">
         <div>
-          <p className="text-sm font-semibold text-[#2563EB]">Guided Trip Builder</p>
-          <h1 className="mt-1 font-display text-3xl sm:text-4xl font-extrabold text-[#0F172A] tracking-tight">
+          <p className="text-sm font-semibold text-[#B84A27]">Guided Trip Builder</p>
+          <h1 className="mt-1 font-display text-3xl sm:text-4xl font-extrabold text-[#1F1815] tracking-tight">
             Plan Your Trip Step by Step
           </h1>
-          <p className="mt-1.5 text-sm sm:text-base text-[#475569]">
+          <p className="mt-1.5 text-sm sm:text-base text-[#4A3F39]">
             Route-specific costs adjust dynamically based on your destination, nights, rooms, and transport choice.
           </p>
         </div>
 
         <button
           type="button"
+          disabled={loading}
           onClick={() => {
             onResetDraft();
             onSetGeneratedPlan(null, false);
             setStepError(null);
             setApiError(null);
           }}
-          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#64748B] hover:text-[#0F172A] whitespace-nowrap cursor-pointer w-fit"
+          className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#73645B] hover:text-[#1F1815] disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap cursor-pointer w-fit"
         >
           <RotateCcw className="w-3.5 h-3.5" />
           <span>Start Over</span>
@@ -504,18 +598,18 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
       {/* Progress Indicator at Top */}
       <nav
         aria-label="Trip creation progress"
-        className="bg-white border border-[#E6DFD3] rounded-2xl p-5 sm:p-6"
+        className="tm-card rounded-2xl p-5 sm:p-6"
       >
-        <div className="flex items-center justify-between text-xs font-semibold text-[#475569] mb-3">
+        <div className="flex items-center justify-between text-xs font-semibold text-[#4A3F39] mb-3">
           <span>
             Step {currentStep} of {STEPS.length} · {STEPS[currentStep - 1].label}
           </span>
-          <span className="font-mono tabular-nums text-[#2563EB]">{progressPercent}%</span>
+          <span className="font-mono tabular-nums text-[#B84A27]">{progressPercent}%</span>
         </div>
 
-        <div className="h-2 w-full rounded-full bg-[#F4EFE6] overflow-hidden">
+        <div className="h-2 w-full rounded-full bg-[#F4EADC] overflow-hidden">
           <div
-            className="h-full bg-[#2563EB] rounded-full transition-all duration-300"
+            className="h-full bg-[#B84A27] rounded-full transition-all duration-300"
             style={{ width: `${progressPercent}%` }}
           />
         </div>
@@ -534,10 +628,10 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                   <span
                     className={`w-7 h-7 rounded-full text-xs font-mono font-bold flex items-center justify-center shrink-0 transition-colors ${
                       isCurrent
-                        ? 'bg-[#2563EB] text-white'
+                        ? 'bg-[#B84A27] text-white'
                         : isCompleted
-                        ? 'bg-[#EFF6FF] text-[#1D4ED8] border border-[#93C5FD]'
-                        : 'bg-[#FAF7F2] text-[#64748B] border border-[#E6DFD3]'
+                        ? 'bg-[#FFF5EB] text-[#94371A] border border-[#FAD4B8]'
+                        : 'bg-[#FBF6EE] text-[#73645B] border border-[#E7D9C6]'
                     }`}
                   >
                     {isCompleted ? <Check className="w-3.5 h-3.5" /> : step.number}
@@ -545,10 +639,10 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                   <span
                     className={`text-[11px] sm:text-xs font-semibold truncate max-w-full ${
                       isCurrent
-                        ? 'text-[#0F172A]'
+                        ? 'text-[#1F1815]'
                         : isCompleted
-                        ? 'text-[#1D4ED8]'
-                        : 'text-[#64748B] group-hover:text-[#0F172A]'
+                        ? 'text-[#94371A]'
+                        : 'text-[#73645B] group-hover:text-[#1F1815]'
                     }`}
                   >
                     {step.label}
@@ -561,16 +655,16 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
       </nav>
 
       {/* Main Step Card */}
-      <section className="bg-white border border-[#E6DFD3] rounded-2xl p-6 sm:p-8">
+      <section className="tm-card rounded-2xl p-6 sm:p-8">
         {/* STEP 1: LOCATION */}
         {currentStep === 1 && (
           <div className="space-y-6">
             <div>
-              <p className="text-xs font-semibold text-[#2563EB]">Step 1 · Location</p>
-              <h2 className="mt-1 font-display text-2xl font-bold text-[#0F172A]">
+              <p className="text-xs font-semibold text-[#B84A27]">Step 1 · Location</p>
+              <h2 className="mt-1 font-display text-2xl font-bold text-[#1F1815]">
                 Where are you starting from and heading to?
               </h2>
-              <p className="mt-1 text-sm text-[#475569]">
+              <p className="mt-1 text-sm text-[#4A3F39]">
                 Each route calculates its own sample travel and nightly hotel minimum.
               </p>
             </div>
@@ -626,16 +720,16 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
             </div>
 
             {draft.startingLocation.trim() && draft.destination.trim() && (
-              <div className="p-4 rounded-xl bg-[#FAF7F2] border border-[#E6DFD3] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs">
-                <span className="text-[#475569]">
+              <div className="p-4 rounded-xl bg-[#FBF6EE] border border-[#E7D9C6] flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 text-xs">
+                <span className="text-[#4A3F39]">
                   Sample route estimate for{' '}
-                  <strong className="text-[#0F172A]">
+                  <strong className="text-[#1F1815]">
                     {draft.startingLocation} → {draft.destination}
                   </strong>{' '}
                   ({budgetSummary.distanceKm.toLocaleString()} km)
                 </span>
-                <span className="font-mono tabular-nums font-semibold text-[#1D4ED8]">
-                  Est. minimum from ${budgetSummary.minimumBudgetPerPerson.toLocaleString()}/person
+                <span className="font-mono tabular-nums font-semibold text-[#94371A]">
+                  Est. minimum from {formatINR(budgetSummary.minimumBudgetPerPerson)}/person
                 </span>
               </div>
             )}
@@ -646,11 +740,11 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
         {currentStep === 2 && (
           <div className="space-y-6">
             <div>
-              <p className="text-xs font-semibold text-[#2563EB]">Step 2 · Travel Details</p>
-              <h2 className="mt-1 font-display text-2xl font-bold text-[#0F172A]">
+              <p className="text-xs font-semibold text-[#B84A27]">Step 2 · Travel Details</p>
+              <h2 className="mt-1 font-display text-2xl font-bold text-[#1F1815]">
                 When are you traveling and with how many people?
               </h2>
-              <p className="mt-1 text-sm text-[#475569]">
+              <p className="mt-1 text-sm text-[#4A3F39]">
                 Nights, rooms, and traveller count directly determine your hotel cost per person.
               </p>
             </div>
@@ -660,7 +754,7 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
               <div>
                 <label
                   htmlFor="wizard-start-date"
-                  className="block text-sm font-semibold text-[#0F172A] mb-2"
+                  className="block text-sm font-semibold text-[#1F1815] mb-2"
                 >
                   Departure Date
                 </label>
@@ -669,7 +763,7 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                   type="date"
                   value={draft.startDate}
                   onChange={(e) => handleStartDateChange(e.target.value)}
-                  className="w-full px-4 py-3 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm font-mono text-[#0F172A] focus:outline-none focus:border-[#2563EB] focus:bg-white"
+                  className="w-full px-4 py-3 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-sm font-mono text-[#1F1815] focus:outline-none focus:border-[#B84A27] focus:bg-white"
                 />
               </div>
 
@@ -682,13 +776,13 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                         ? 'wizard-return-date'
                         : 'wizard-days'
                     }
-                    className="text-sm font-semibold text-[#0F172A]"
+                    className="text-sm font-semibold text-[#1F1815]"
                   >
                     {draft.durationInputMode === 'returnDate'
                       ? 'Return Date'
                       : 'Number of Nights / Days'}
                   </label>
-                  <div className="inline-flex items-center p-0.5 bg-[#FAF7F2] border border-[#E6DFD3] rounded-lg text-xs">
+                  <div className="inline-flex items-center p-0.5 bg-[#FBF6EE] border border-[#E7D9C6] rounded-lg text-xs">
                     <button
                       type="button"
                       onClick={() =>
@@ -699,8 +793,8 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                       }
                       className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-colors ${
                         draft.durationInputMode === 'days'
-                          ? 'bg-[#2563EB] text-white'
-                          : 'text-[#475569]'
+                          ? 'bg-[#B84A27] text-white'
+                          : 'text-[#4A3F39]'
                       }`}
                     >
                       By Days
@@ -715,8 +809,8 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                       }
                       className={`px-2.5 py-1 rounded-md font-semibold cursor-pointer transition-colors ${
                         draft.durationInputMode === 'returnDate'
-                          ? 'bg-[#2563EB] text-white'
-                          : 'text-[#475569]'
+                          ? 'bg-[#B84A27] text-white'
+                          : 'text-[#4A3F39]'
                       }`}
                     >
                       Return Date
@@ -732,9 +826,9 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                       min={draft.startDate}
                       value={draft.returnDate}
                       onChange={(e) => handleReturnDateChange(e.target.value)}
-                      className="w-full px-4 py-3 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm font-mono text-[#0F172A] focus:outline-none focus:border-[#2563EB] focus:bg-white"
+                      className="w-full px-4 py-3 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-sm font-mono text-[#1F1815] focus:outline-none focus:border-[#B84A27] focus:bg-white"
                     />
-                    <p className="mt-1.5 text-xs text-[#64748B] tabular-nums">
+                    <p className="mt-1.5 text-xs text-[#73645B] tabular-nums">
                       Trip length: {draft.durationDays} night{draft.durationDays > 1 ? 's' : ''}
                     </p>
                   </div>
@@ -743,7 +837,7 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                     <button
                       type="button"
                       onClick={() => handleDurationDaysChange(draft.durationDays - 1)}
-                      className="w-11 h-11 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] hover:bg-[#F4EFE6] text-base font-bold cursor-pointer"
+                      className="w-11 h-11 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] hover:bg-[#F4EADC] text-base font-bold cursor-pointer"
                       aria-label="Decrease nights"
                     >
                       -
@@ -757,17 +851,17 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                       onChange={(e) =>
                         handleDurationDaysChange(Number(e.target.value) || 1)
                       }
-                      className="w-24 text-center py-2.5 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-base font-mono tabular-nums font-bold text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
+                      className="w-24 text-center py-2.5 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-base font-mono tabular-nums font-bold text-[#1F1815] focus:outline-none focus:border-[#B84A27]"
                     />
                     <button
                       type="button"
                       onClick={() => handleDurationDaysChange(draft.durationDays + 1)}
-                      className="w-11 h-11 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] hover:bg-[#F4EFE6] text-base font-bold cursor-pointer"
+                      className="w-11 h-11 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] hover:bg-[#F4EADC] text-base font-bold cursor-pointer"
                       aria-label="Increase nights"
                     >
                       +
                     </button>
-                    <span className="text-xs text-[#64748B] font-mono tabular-nums">
+                    <span className="text-xs text-[#73645B] font-mono tabular-nums">
                       Returns {draft.returnDate}
                     </span>
                   </div>
@@ -778,7 +872,7 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
               <div>
                 <label
                   htmlFor="wizard-departure-time"
-                  className="block text-sm font-semibold text-[#0F172A] mb-2"
+                  className="block text-sm font-semibold text-[#1F1815] mb-2"
                 >
                   Departure Time
                 </label>
@@ -791,7 +885,7 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                       departureTime: e.target.value,
                     }))
                   }
-                  className="w-full px-4 py-3 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-sm text-[#0F172A] focus:outline-none focus:border-[#2563EB] focus:bg-white"
+                  className="w-full px-4 py-3 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-sm text-[#1F1815] focus:outline-none focus:border-[#B84A27] focus:bg-white"
                 >
                   {DEPARTURE_TIME_OPTIONS.map((windowLabel) => (
                     <option key={windowLabel} value={windowLabel}>
@@ -806,7 +900,7 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                 <div>
                   <label
                     htmlFor="wizard-travelers"
-                    className="block text-sm font-semibold text-[#0F172A] mb-2"
+                    className="block text-sm font-semibold text-[#1F1815] mb-2"
                   >
                     Travellers
                   </label>
@@ -814,7 +908,7 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                     <button
                       type="button"
                       onClick={() => handleTravelersChange(draft.travelers - 1)}
-                      className="w-10 h-11 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] hover:bg-[#F4EFE6] text-base font-bold cursor-pointer"
+                      className="w-10 h-11 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] hover:bg-[#F4EADC] text-base font-bold cursor-pointer"
                       aria-label="Decrease travellers"
                     >
                       -
@@ -828,12 +922,12 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                       onChange={(e) =>
                         handleTravelersChange(Number(e.target.value) || 1)
                       }
-                      className="w-16 text-center py-2.5 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-base font-mono tabular-nums font-bold text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
+                      className="w-16 text-center py-2.5 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-base font-mono tabular-nums font-bold text-[#1F1815] focus:outline-none focus:border-[#B84A27]"
                     />
                     <button
                       type="button"
                       onClick={() => handleTravelersChange(draft.travelers + 1)}
-                      className="w-10 h-11 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] hover:bg-[#F4EFE6] text-base font-bold cursor-pointer"
+                      className="w-10 h-11 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] hover:bg-[#F4EADC] text-base font-bold cursor-pointer"
                       aria-label="Increase travellers"
                     >
                       +
@@ -844,7 +938,7 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                 <div>
                   <label
                     htmlFor="wizard-rooms"
-                    className="block text-sm font-semibold text-[#0F172A] mb-2"
+                    className="block text-sm font-semibold text-[#1F1815] mb-2"
                   >
                     Hotel Rooms
                   </label>
@@ -857,7 +951,7 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                           rooms: Math.max(1, prev.rooms - 1),
                         }))
                       }
-                      className="w-10 h-11 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] hover:bg-[#F4EFE6] text-base font-bold cursor-pointer"
+                      className="w-10 h-11 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] hover:bg-[#F4EADC] text-base font-bold cursor-pointer"
                       aria-label="Decrease rooms"
                     >
                       -
@@ -874,7 +968,7 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                           rooms: Math.min(Math.max(Number(e.target.value) || 1, 1), 12),
                         }))
                       }
-                      className="w-16 text-center py-2.5 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] text-base font-mono tabular-nums font-bold text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
+                      className="w-16 text-center py-2.5 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] text-base font-mono tabular-nums font-bold text-[#1F1815] focus:outline-none focus:border-[#B84A27]"
                     />
                     <button
                       type="button"
@@ -884,7 +978,7 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                           rooms: Math.min(12, prev.rooms + 1),
                         }))
                       }
-                      className="w-10 h-11 rounded-xl border border-[#E6DFD3] bg-[#FAF7F2] hover:bg-[#F4EFE6] text-base font-bold cursor-pointer"
+                      className="w-10 h-11 rounded-xl border border-[#E7D9C6] bg-[#FBF6EE] hover:bg-[#F4EADC] text-base font-bold cursor-pointer"
                       aria-label="Increase rooms"
                     >
                       +
@@ -900,13 +994,13 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
         {currentStep === 3 && (
           <div className="space-y-6">
             <div>
-              <p className="text-xs font-semibold text-[#2563EB]">Step 3 · Transportation</p>
-              <h2 className="mt-1 font-display text-2xl font-bold text-[#0F172A]">
+              <p className="text-xs font-semibold text-[#B84A27]">Step 3 · Transportation</p>
+              <h2 className="mt-1 font-display text-2xl font-bold text-[#1F1815]">
                 How do you prefer to travel?
               </h2>
-              <p className="mt-1 text-sm text-[#475569]">
+              <p className="mt-1 text-sm text-[#4A3F39]">
                 Sample return fares below are estimated specifically for{' '}
-                <strong className="text-[#0F172A]">
+                <strong className="text-[#1F1815]">
                   {draft.startingLocation || 'Origin'} → {draft.destination || 'Destination'}
                 </strong>.
               </p>
@@ -933,29 +1027,29 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                     }
                     className={`p-5 rounded-2xl border text-left transition-all cursor-pointer flex items-start gap-4 ${
                       selected
-                        ? 'bg-[#EFF6FF] border-[#2563EB] ring-1 ring-[#2563EB]'
-                        : 'bg-[#FAF7F2] border-[#E6DFD3] hover:bg-[#F4EFE6]'
+                        ? 'bg-[#FFF5EB] border-[#B84A27] ring-1 ring-[#B84A27]'
+                        : 'bg-[#FBF6EE] border-[#E7D9C6] hover:bg-[#F4EADC]'
                     }`}
                   >
                     <div
                       className={`w-11 h-11 rounded-xl flex items-center justify-center shrink-0 ${
                         selected
-                          ? 'bg-[#2563EB] text-white'
-                          : 'bg-white border border-[#E6DFD3] text-[#1D4ED8]'
+                          ? 'bg-[#B84A27] text-white'
+                          : 'bg-white tm-card tm-card-interactive border border-[#E7D9C6] text-[#94371A]'
                       }`}
                     >
                       {card.icon}
                     </div>
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-2">
-                        <h3 className="font-display text-base font-bold text-[#0F172A]">
+                        <h3 className="font-display text-base font-bold text-[#1F1815]">
                           {card.title}
                         </h3>
-                        <span className="font-mono tabular-nums text-xs font-semibold text-[#1D4ED8]">
-                          From ${estFare}/person return
+                        <span className="font-mono tabular-nums text-xs font-semibold text-[#94371A]">
+                          From {formatINR(estFare)}/person return
                         </span>
                       </div>
-                      <p className="mt-1 text-xs sm:text-sm text-[#475569] leading-relaxed">
+                      <p className="mt-1 text-xs sm:text-sm text-[#4A3F39] leading-relaxed">
                         {card.subtitle}
                       </p>
                     </div>
@@ -968,7 +1062,7 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
               <button
                 type="button"
                 onClick={() => onNavigate('transport')}
-                className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-[#2563EB] hover:text-[#1D4ED8] cursor-pointer"
+                className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-semibold text-[#B84A27] hover:text-[#94371A] cursor-pointer"
               >
                 <span>Compare detailed schedules & fares on Transportation Selection</span>
                 <ArrowRight className="w-4 h-4" />
@@ -982,54 +1076,58 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
           <div className="space-y-7">
             <div className="flex flex-col sm:flex-row sm:items-end sm:justify-between gap-2">
               <div>
-                <p className="text-xs font-semibold text-[#2563EB]">Step 4 · Dynamic Budget</p>
-                <h2 className="mt-1 font-display text-2xl font-bold text-[#0F172A]">
+                <p className="text-xs font-semibold text-[#B84A27]">Step 4 · Dynamic Budget</p>
+                <h2 className="mt-1 font-display text-2xl font-bold text-[#1F1815]">
                   Budget Per Person & Live Cost Breakdown
                 </h2>
-                <p className="mt-1 text-sm text-[#475569]">
+                <p className="mt-1 text-sm text-[#4A3F39]">
                   Sample estimate for {draft.startingLocation} → {draft.destination} ({budgetSummary.numberOfNights} nights, {budgetSummary.numberOfRooms} room{budgetSummary.numberOfRooms > 1 ? 's' : ''}, {budgetSummary.travelers} traveller{budgetSummary.travelers > 1 ? 's' : ''}).
                 </p>
               </div>
-              <span className="text-xs text-[#64748B] font-medium">
-                Sample prototype rates (USD)
+              <span className="text-xs text-[#73645B] font-medium">
+                Sample prototype rates (INR ₹)
               </span>
             </div>
 
+            <p className="text-xs text-[#73645B] bg-[#FBF6EE] border border-[#E7D9C6] rounded-xl px-4 py-2.5 leading-relaxed">
+              {INR_PRICING_DISCLOSURE}
+            </p>
+
             {/* Slider + Input */}
-            <div className="p-6 rounded-2xl bg-[#FAF7F2] border border-[#E6DFD3] space-y-5">
+            <div className="p-6 rounded-2xl bg-[#FBF6EE] border border-[#E7D9C6] space-y-5">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
                 <div>
-                  <span className="text-xs font-semibold text-[#475569]">
+                  <span className="text-xs font-semibold text-[#4A3F39]">
                     Your Selected Budget Per Person
                   </span>
-                  <p className="font-mono tabular-nums text-3xl font-extrabold text-[#1D4ED8] mt-1">
-                    ${draft.budgetPerPerson.toLocaleString()}
+                  <p className="font-mono tabular-nums text-3xl font-extrabold text-[#94371A] mt-1">
+                    {formatINR(draft.budgetPerPerson)}
                   </p>
                 </div>
 
                 <div className="flex items-center gap-3">
                   <label
                     htmlFor="wizard-budget-input"
-                    className="text-xs font-semibold text-[#334155]"
+                    className="text-xs font-semibold text-[#4A3F39]"
                   >
                     Enter budget/person:
                   </label>
                   <div className="relative">
-                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-mono text-[#64748B]">
-                      $
+                    <span className="absolute left-3 top-1/2 -translate-y-1/2 text-sm font-mono text-[#73645B]">
+                      ₹
                     </span>
                     <input
                       id="wizard-budget-input"
                       type="number"
-                      min={20}
-                      max={50000}
-                      step={10}
+                      min={1000}
+                      max={5000000}
+                      step={500}
                       value={budgetInputText}
                       onChange={(e) => {
                         const raw = e.target.value;
                         setBudgetInputText(raw);
                         const parsed = Number(raw);
-                        if (raw.trim() !== '' && Number.isFinite(parsed) && parsed >= 20) {
+                        if (raw.trim() !== '' && Number.isFinite(parsed) && parsed >= 1000) {
                           onUpdateDraft((prev) => ({
                             ...prev,
                             budgetPerPerson: Math.round(parsed),
@@ -1039,7 +1137,7 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                       onBlur={() => {
                         const parsed = Number(budgetInputText);
                         const clamped = Number.isFinite(parsed)
-                          ? Math.min(Math.max(Math.round(parsed), 20), 50000)
+                          ? Math.min(Math.max(Math.round(parsed), 1000), 5000000)
                           : draft.budgetPerPerson;
                         setBudgetInputText(String(clamped));
                         if (clamped !== draft.budgetPerPerson) {
@@ -1049,7 +1147,7 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                           }));
                         }
                       }}
-                      className="w-32 pl-7 pr-3 py-2.5 rounded-xl border border-[#E6DFD3] bg-white text-sm font-mono tabular-nums font-bold text-[#0F172A] focus:outline-none focus:border-[#2563EB]"
+                      className="w-36 pl-7 pr-3 py-2.5 rounded-xl border border-[#E7D9C6] bg-white text-sm font-mono tabular-nums font-bold text-[#1F1815] focus:outline-none focus:border-[#B84A27]"
                     />
                   </div>
                 </div>
@@ -1060,7 +1158,7 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                   type="range"
                   min={sliderMin}
                   max={sliderMax}
-                  step={10}
+                  step={500}
                   value={Math.min(Math.max(draft.budgetPerPerson, sliderMin), sliderMax)}
                   onChange={(e) =>
                     onUpdateDraft((prev) => ({
@@ -1069,20 +1167,20 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                     }))
                   }
                   aria-label="Adjustable budget per person slider"
-                  className="w-full accent-[#2563EB] cursor-pointer"
+                  className="w-full accent-[#B84A27] cursor-pointer"
                 />
-                <div className="mt-2 flex items-center justify-between text-xs text-[#64748B] font-mono tabular-nums">
-                  <span>${sliderMin.toLocaleString()}</span>
-                  <span className="text-[#1D4ED8] font-semibold">
-                    Min: ${budgetSummary.minimumBudgetPerPerson.toLocaleString()}
+                <div className="mt-2 flex items-center justify-between text-xs text-[#73645B] font-mono tabular-nums">
+                  <span>{formatINR(sliderMin)}</span>
+                  <span className="text-[#94371A] font-semibold">
+                    Min: {formatINR(budgetSummary.minimumBudgetPerPerson)}
                   </span>
-                  <span>${sliderMax.toLocaleString()}+</span>
+                  <span>{formatINR(sliderMax)}+</span>
                 </div>
               </div>
 
-              <div className="pt-3 border-t border-[#E6DFD3] flex flex-wrap items-center justify-between gap-3">
+              <div className="pt-3 border-t border-[#E7D9C6] flex flex-wrap items-center justify-between gap-3">
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="text-xs font-semibold text-[#64748B]">Route presets:</span>
+                  <span className="text-xs font-semibold text-[#73645B]">Route presets:</span>
                   {[
                     {
                       label: 'Minimum',
@@ -1116,19 +1214,19 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                       }
                       className={`px-3 py-1.5 rounded-lg border text-xs font-semibold transition-colors cursor-pointer ${
                         draft.budgetPerPerson === preset.amount
-                          ? 'bg-[#2563EB] text-white border-[#2563EB]'
-                          : 'bg-white text-[#334155] border-[#E6DFD3] hover:bg-[#F4EFE6]'
+                          ? 'bg-[#B84A27] text-white border-[#B84A27]'
+                          : 'bg-white text-[#4A3F39] border-[#E7D9C6] hover:bg-[#F4EADC]'
                       }`}
                     >
-                      {preset.label} (${preset.amount.toLocaleString()})
+                      {preset.label} ({formatINR(preset.amount)})
                     </button>
                   ))}
                 </div>
 
-                <span className="text-xs text-[#334155] font-medium">
+                <span className="text-xs text-[#4A3F39] font-medium">
                   Total Group Budget ({budgetSummary.travelers}x):{' '}
-                  <strong className="font-mono tabular-nums text-[#0F172A]">
-                    ${budgetSummary.totalUserBudget.toLocaleString()}
+                  <strong className="font-mono tabular-nums text-[#1F1815]">
+                    {formatINR(budgetSummary.totalUserBudget)}
                   </strong>
                 </span>
               </div>
@@ -1144,14 +1242,14 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                   <AlertTriangle className="w-5 h-5 text-[#B45309] shrink-0 mt-0.5" />
                   <div>
                     <h3 className="font-display text-sm sm:text-base font-bold text-[#92400E]">
-                      Selected budget is ${budgetSummary.shortfallPerPerson.toLocaleString()}/person below the route minimum
+                      Selected budget is {formatINR(budgetSummary.shortfallPerPerson)}/person below the route minimum
                     </h3>
                     <p className="mt-1 text-xs sm:text-sm text-[#78350F]">
                       The minimum estimated budget for {draft.startingLocation} → {draft.destination} is{' '}
                       <strong className="font-mono tabular-nums">
-                        ${budgetSummary.minimumBudgetPerPerson.toLocaleString()}/person
+                        {formatINR(budgetSummary.minimumBudgetPerPerson)}/person
                       </strong>{' '}
-                      (${budgetSummary.minReturnTransportPerPerson} return transport + ${budgetSummary.minHotelCostPerPerson} hotel). Try one of these affordable alternatives or raise your slider:
+                      ({formatINR(budgetSummary.minReturnTransportPerPerson)} return transport + {formatINR(budgetSummary.minHotelCostPerPerson)} hotel). Try one of these affordable alternatives or raise your slider:
                     </p>
                   </div>
                 </div>
@@ -1164,10 +1262,10 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                         className="p-3.5 rounded-xl bg-white border border-[#FDE68A] flex flex-col justify-between gap-3"
                       >
                         <div>
-                          <p className="font-display text-xs font-bold text-[#0F172A]">
+                          <p className="font-display text-xs font-bold text-[#1F1815]">
                             {alt.title}
                           </p>
-                          <p className="mt-1 text-xs text-[#475569] leading-relaxed">
+                          <p className="mt-1 text-xs text-[#4A3F39] leading-relaxed">
                             {alt.description}
                           </p>
                         </div>
@@ -1193,94 +1291,93 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
             {/* Required 6-Part Deterministic Breakdown */}
             <div className="space-y-3">
               <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-1">
-                <h3 className="font-display text-base font-bold text-[#0F172A]">
+                <h3 className="font-display text-base font-bold text-[#1F1815]">
                   Calculated Trip Cost Breakdown
                 </h3>
-                <span className="text-xs text-[#64748B] font-mono tabular-nums">
-                  Hotel formula: ${budgetSummary.minNightlyHotelRate}/nt × {budgetSummary.numberOfNights} nights × {budgetSummary.numberOfRooms} room(s) ÷ {budgetSummary.travelers} = ${budgetSummary.minHotelCostPerPerson}/person
+                <span className="text-xs text-[#73645B] font-mono tabular-nums">
+                  Hotel formula: {formatINR(budgetSummary.minNightlyHotelRate)}/nt × {budgetSummary.numberOfNights} nights × {budgetSummary.numberOfRooms} room(s) ÷ {budgetSummary.travelers} = {formatINR(budgetSummary.minHotelCostPerPerson)}/person
                 </span>
               </div>
 
               <div className="grid grid-cols-2 md:grid-cols-3 gap-4">
-                <div className="p-4 rounded-xl bg-[#FAF7F2] border border-[#E6DFD3]">
-                  <p className="text-xs text-[#64748B]">1. Minimum Budget / Person</p>
-                  <p className="mt-1 font-mono tabular-nums text-xl font-bold text-[#1D4ED8]">
-                    ${budgetSummary.minimumBudgetPerPerson.toLocaleString()}
+                <div className="p-4 rounded-xl bg-[#FBF6EE] border border-[#E7D9C6]">
+                  <p className="text-xs text-[#73645B]">1. Minimum Budget / Person</p>
+                  <p className="mt-1 font-mono tabular-nums text-xl font-bold text-[#94371A]">
+                    {formatINR(budgetSummary.minimumBudgetPerPerson)}
                   </p>
-                  <p className="mt-1 text-[11px] text-[#64748B] tabular-nums">
-                    ${budgetSummary.minReturnTransportPerPerson} transport + ${budgetSummary.minHotelCostPerPerson} hotel
-                  </p>
-                </div>
-
-                <div className="p-4 rounded-xl bg-[#FAF7F2] border border-[#E6DFD3]">
-                  <p className="text-xs text-[#64748B]">2. Transportation Cost</p>
-                  <p className="mt-1 font-mono tabular-nums text-xl font-bold text-[#0F172A]">
-                    ${budgetSummary.transportationCostTotal.toLocaleString()}
-                  </p>
-                  <p className="mt-1 text-[11px] text-[#64748B] tabular-nums">
-                    ${budgetSummary.selectedTransportCostPerPerson}/person · {budgetSummary.selectedTransportChoice.label}
+                  <p className="mt-1 text-[11px] text-[#73645B] tabular-nums">
+                    {formatINR(budgetSummary.minReturnTransportPerPerson)} transport + {formatINR(budgetSummary.minHotelCostPerPerson)} hotel
                   </p>
                 </div>
 
-                <div className="p-4 rounded-xl bg-[#FAF7F2] border border-[#E6DFD3]">
-                  <p className="text-xs text-[#64748B]">3. Hotel Cost</p>
-                  <p className="mt-1 font-mono tabular-nums text-xl font-bold text-[#0F172A]">
-                    ${budgetSummary.hotelCostTotal.toLocaleString()}
+                <div className="p-4 rounded-xl bg-[#FBF6EE] border border-[#E7D9C6]">
+                  <p className="text-xs text-[#73645B]">2. Transportation Cost</p>
+                  <p className="mt-1 font-mono tabular-nums text-xl font-bold text-[#1F1815]">
+                    {formatINR(budgetSummary.transportationCostTotal)}
                   </p>
-                  <p className="mt-1 text-[11px] text-[#64748B] tabular-nums">
-                    ${budgetSummary.selectedHotelNightlyRate}/nt × {budgetSummary.numberOfNights}n × {budgetSummary.numberOfRooms}r
-                  </p>
-                </div>
-
-                <div className="p-4 rounded-xl bg-[#FAF7F2] border border-[#E6DFD3]">
-                  <p className="text-xs text-[#64748B]">4. Additional Est. Expenses</p>
-                  <p className="mt-1 font-mono tabular-nums text-xl font-bold text-[#0F172A]">
-                    ${budgetSummary.additionalExpensesTotal.toLocaleString()}
-                  </p>
-                  <p className="mt-1 text-[11px] text-[#64748B] tabular-nums">
-                    ${budgetSummary.additionalExpensesPerPerson}/person (food, transit, entry)
+                  <p className="mt-1 text-[11px] text-[#73645B] tabular-nums">
+                    {formatINR(budgetSummary.selectedTransportCostPerPerson)}/person · {budgetSummary.selectedTransportChoice.label}
                   </p>
                 </div>
 
-                <div className="p-4 rounded-xl bg-[#EFF6FF] border border-[#BFDBFE]">
-                  <p className="text-xs text-[#1E40AF] font-medium">5. Total Estimated Trip Cost</p>
-                  <p className="mt-1 font-mono tabular-nums text-xl font-bold text-[#1D4ED8]">
-                    ${budgetSummary.totalEstimatedTripCost.toLocaleString()}
+                <div className="p-4 rounded-xl bg-[#FBF6EE] border border-[#E7D9C6]">
+                  <p className="text-xs text-[#73645B]">3. Hotel Cost</p>
+                  <p className="mt-1 font-mono tabular-nums text-xl font-bold text-[#1F1815]">
+                    {formatINR(budgetSummary.hotelCostTotal)}
                   </p>
-                  <p className="mt-1 text-[11px] text-[#1E40AF] tabular-nums">
-                    ${Math.round(budgetSummary.totalEstimatedTripCost / budgetSummary.travelers).toLocaleString()}/person all-in
+                  <p className="mt-1 text-[11px] text-[#73645B] tabular-nums">
+                    {formatINR(budgetSummary.selectedHotelNightlyRate)}/nt × {budgetSummary.numberOfNights}n × {budgetSummary.numberOfRooms}r
+                  </p>
+                </div>
+
+                <div className="p-4 rounded-xl bg-[#FBF6EE] border border-[#E7D9C6]">
+                  <p className="text-xs text-[#73645B]">4. Additional Est. Expenses</p>
+                  <p className="mt-1 font-mono tabular-nums text-xl font-bold text-[#1F1815]">
+                    {formatINR(budgetSummary.additionalExpensesTotal)}
+                  </p>
+                  <p className="mt-1 text-[11px] text-[#73645B] tabular-nums">
+                    {formatINR(budgetSummary.additionalExpensesPerPerson)}/person (food, transit, entry)
+                  </p>
+                </div>
+
+                <div className="p-4 rounded-xl bg-[#FFF5EB] border border-[#FAD4B8]">
+                  <p className="text-xs text-[#94371A] font-medium">5. Total Estimated Trip Cost</p>
+                  <p className="mt-1 font-mono tabular-nums text-xl font-bold text-[#94371A]">
+                    {formatINR(budgetSummary.totalEstimatedTripCost)}
+                  </p>
+                  <p className="mt-1 text-[11px] text-[#94371A] tabular-nums">
+                    {formatINR(Math.round(budgetSummary.totalEstimatedTripCost / budgetSummary.travelers))}/person all-in
                   </p>
                 </div>
 
                 <div
                   className={`p-4 rounded-xl border ${
                     budgetSummary.remainingBudget >= 0
-                      ? 'bg-[#F0FDF4] border-[#BBF7D0]'
+                      ? 'bg-[#EDF6F0] border-[#BBD8C7]'
                       : 'bg-[#FFFBEB] border-[#FDE68A]'
                   }`}
                 >
                   <p
                     className={`text-xs font-medium ${
-                      budgetSummary.remainingBudget >= 0 ? 'text-[#166534]' : 'text-[#92400E]'
+                      budgetSummary.remainingBudget >= 0 ? 'text-[#24553F]' : 'text-[#92400E]'
                     }`}
                   >
                     6. Remaining Budget
                   </p>
                   <p
                     className={`mt-1 font-mono tabular-nums text-xl font-bold ${
-                      budgetSummary.remainingBudget >= 0 ? 'text-[#15803D]' : 'text-[#B45309]'
+                      budgetSummary.remainingBudget >= 0 ? 'text-[#2F6E51]' : 'text-[#B45309]'
                     }`}
                   >
-                    {budgetSummary.remainingBudget >= 0 ? '+' : '-'}$
-                    {Math.abs(budgetSummary.remainingBudget).toLocaleString()}
+                    {formatSignedINR(budgetSummary.remainingBudget)}
                   </p>
                   <p
                     className={`mt-1 text-[11px] tabular-nums ${
-                      budgetSummary.remainingBudget >= 0 ? 'text-[#166534]' : 'text-[#92400E]'
+                      budgetSummary.remainingBudget >= 0 ? 'text-[#24553F]' : 'text-[#92400E]'
                     }`}
                   >
                     {budgetSummary.remainingBudget >= 0
-                      ? `$${budgetSummary.remainingBudgetPerPerson.toLocaleString()}/person buffer`
+                      ? `${formatINR(budgetSummary.remainingBudgetPerPerson)}/person buffer`
                       : 'Increase budget or switch tier'}
                   </p>
                 </div>
@@ -1292,21 +1389,21 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
               {/* Hotel Choices */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <h3 className="font-display text-sm font-bold text-[#0F172A] flex items-center gap-2">
-                    <BedDouble className="w-4 h-4 text-[#2563EB]" />
+                  <h3 className="font-display text-sm font-bold text-[#1F1815] flex items-center gap-2">
+                    <BedDouble className="w-4 h-4 text-[#B84A27]" />
                     <span>Available Hotel Choices</span>
                   </h3>
                   <button
                     type="button"
                     onClick={() => onNavigate('hotels')}
-                    className="text-xs font-semibold text-[#2563EB] hover:text-[#1D4ED8] cursor-pointer"
+                    className="text-xs font-semibold text-[#B84A27] hover:text-[#94371A] cursor-pointer"
                   >
                     Browse Hotel Cards →
                   </button>
                 </div>
                 {draft.selectedHotelId && draft.selectedHotelName && (
-                  <p className="text-xs text-[#1D4ED8] bg-[#EFF6FF] border border-[#BFDBFE] rounded-xl px-3.5 py-2">
-                    Selected from Hotel Cards: <strong>{draft.selectedHotelName}</strong> (${draft.selectedHotelNightlyRate}/nt). Click any tier below to switch.
+                  <p className="text-xs text-[#94371A] bg-[#FFF5EB] border border-[#FAD4B8] rounded-xl px-3.5 py-2">
+                    Selected from Hotel Cards: <strong>{draft.selectedHotelName}</strong> ({formatINR(draft.selectedHotelNightlyRate ?? 0)}/nt). Click any tier below to switch.
                   </p>
                 )}
                 <div className="space-y-2.5">
@@ -1331,29 +1428,29 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                         }
                         className={`w-full p-3.5 rounded-xl border text-left transition-colors flex items-center justify-between gap-3 ${
                           !choice.unlocked
-                            ? 'bg-[#FAF7F2] border-[#EFE9DD] opacity-60 cursor-not-allowed'
+                            ? 'bg-[#FBF6EE] border-[#EFE3D2] opacity-60 cursor-not-allowed'
                             : isSelected
-                            ? 'bg-[#EFF6FF] border-[#2563EB] cursor-pointer'
-                            : 'bg-white border-[#E6DFD3] hover:bg-[#FAF7F2] cursor-pointer'
+                            ? 'bg-[#FFF5EB] border-[#B84A27] cursor-pointer'
+                            : 'bg-white border-[#E7D9C6] hover:bg-[#FBF6EE] cursor-pointer'
                         }`}
                       >
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className="font-display text-sm font-bold text-[#0F172A]">
+                            <span className="font-display text-sm font-bold text-[#1F1815]">
                               {choice.label}
                             </span>
                             {!choice.unlocked && (
                               <Lock className="w-3.5 h-3.5 text-[#94A3B8] shrink-0" />
                             )}
                           </div>
-                          <p className="text-xs text-[#64748B] truncate">{choice.description}</p>
+                          <p className="text-xs text-[#73645B] truncate">{choice.description}</p>
                         </div>
                         <div className="text-right font-mono tabular-nums shrink-0">
-                          <p className="text-xs font-bold text-[#0F172A]">
-                            ${choice.nightlyRate}/nt
+                          <p className="text-xs font-bold text-[#1F1815]">
+                            {formatINR(choice.nightlyRate)}/nt
                           </p>
-                          <p className="text-[11px] text-[#1D4ED8]">
-                            ${choice.hotelCostPerPerson}/person
+                          <p className="text-[11px] text-[#94371A]">
+                            {formatINR(choice.hotelCostPerPerson)}/person
                           </p>
                         </div>
                       </button>
@@ -1365,21 +1462,21 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
               {/* Transport Choices */}
               <div className="space-y-3">
                 <div className="flex items-center justify-between">
-                  <h3 className="font-display text-sm font-bold text-[#0F172A] flex items-center gap-2">
-                    <Train className="w-4 h-4 text-[#2563EB]" />
+                  <h3 className="font-display text-sm font-bold text-[#1F1815] flex items-center gap-2">
+                    <Train className="w-4 h-4 text-[#B84A27]" />
                     <span>Available {draft.transportation} Tiers</span>
                   </h3>
                   <button
                     type="button"
                     onClick={() => onNavigate('transport')}
-                    className="text-xs font-semibold text-[#2563EB] hover:text-[#1D4ED8] cursor-pointer"
+                    className="text-xs font-semibold text-[#B84A27] hover:text-[#94371A] cursor-pointer"
                   >
                     Compare Transport →
                   </button>
                 </div>
                 {draft.selectedTransportOptionId && draft.selectedTransportLabel && (
-                  <p className="text-xs text-[#1D4ED8] bg-[#EFF6FF] border border-[#BFDBFE] rounded-xl px-3.5 py-2">
-                    Selected from Transport Cards: <strong>{draft.selectedTransportLabel}</strong> (${draft.selectedTransportFarePerPerson}/person). Click any tier below to switch.
+                  <p className="text-xs text-[#94371A] bg-[#FFF5EB] border border-[#FAD4B8] rounded-xl px-3.5 py-2">
+                    Selected from Transport Cards: <strong>{draft.selectedTransportLabel}</strong> ({formatINR(draft.selectedTransportFarePerPerson ?? 0)}/person). Click any tier below to switch.
                   </p>
                 )}
                 <div className="space-y-2.5">
@@ -1404,29 +1501,29 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                         }
                         className={`w-full p-3.5 rounded-xl border text-left transition-colors flex items-center justify-between gap-3 ${
                           !choice.unlocked
-                            ? 'bg-[#FAF7F2] border-[#EFE9DD] opacity-60 cursor-not-allowed'
+                            ? 'bg-[#FBF6EE] border-[#EFE3D2] opacity-60 cursor-not-allowed'
                             : isSelected
-                            ? 'bg-[#EFF6FF] border-[#2563EB] cursor-pointer'
-                            : 'bg-white border-[#E6DFD3] hover:bg-[#FAF7F2] cursor-pointer'
+                            ? 'bg-[#FFF5EB] border-[#B84A27] cursor-pointer'
+                            : 'bg-white border-[#E7D9C6] hover:bg-[#FBF6EE] cursor-pointer'
                         }`}
                       >
                         <div className="min-w-0">
                           <div className="flex items-center gap-2">
-                            <span className="font-display text-sm font-bold text-[#0F172A]">
+                            <span className="font-display text-sm font-bold text-[#1F1815]">
                               {choice.label}
                             </span>
                             {!choice.unlocked && (
                               <Lock className="w-3.5 h-3.5 text-[#94A3B8] shrink-0" />
                             )}
                           </div>
-                          <p className="text-xs text-[#64748B] truncate">{choice.description}</p>
+                          <p className="text-xs text-[#73645B] truncate">{choice.description}</p>
                         </div>
                         <div className="text-right font-mono tabular-nums shrink-0">
-                          <p className="text-xs font-bold text-[#0F172A]">
-                            ${choice.returnFarePerPerson}/person
+                          <p className="text-xs font-bold text-[#1F1815]">
+                            {formatINR(choice.returnFarePerPerson)}/person
                           </p>
-                          <p className="text-[11px] text-[#64748B]">
-                            ${choice.transportCostTotal} total
+                          <p className="text-[11px] text-[#73645B]">
+                            {formatINR(choice.transportCostTotal)} total
                           </p>
                         </div>
                       </button>
@@ -1442,11 +1539,11 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
         {currentStep === 5 && (
           <div className="space-y-6">
             <div>
-              <p className="text-xs font-semibold text-[#2563EB]">Step 5 · Preferences</p>
-              <h2 className="mt-1 font-display text-2xl font-bold text-[#0F172A]">
+              <p className="text-xs font-semibold text-[#B84A27]">Step 5 · Preferences</p>
+              <h2 className="mt-1 font-display text-2xl font-bold text-[#1F1815]">
                 What experiences matter most on this trip?
               </h2>
-              <p className="mt-1 text-sm text-[#475569]">
+              <p className="mt-1 text-sm text-[#4A3F39]">
                 Preferences adjust estimated local activity spend and guide the daily itinerary.
               </p>
             </div>
@@ -1461,15 +1558,15 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                     onClick={() => togglePreference(pref.id)}
                     className={`p-4 rounded-xl border text-left transition-colors cursor-pointer flex items-start gap-3 ${
                       selected
-                        ? 'bg-[#EFF6FF] border-[#2563EB] text-[#0F172A]'
-                        : 'bg-[#FAF7F2] border-[#E6DFD3] text-[#334155] hover:bg-[#F4EFE6]'
+                        ? 'bg-[#FFF5EB] border-[#B84A27] text-[#1F1815]'
+                        : 'bg-[#FBF6EE] border-[#E7D9C6] text-[#4A3F39] hover:bg-[#F4EADC]'
                     }`}
                   >
                     <div
                       className={`w-9 h-9 rounded-lg flex items-center justify-center shrink-0 ${
                         selected
-                          ? 'bg-[#2563EB] text-white'
-                          : 'bg-white border border-[#E6DFD3] text-[#2563EB]'
+                          ? 'bg-[#B84A27] text-white'
+                          : 'bg-white tm-card tm-card-interactive border border-[#E7D9C6] text-[#B84A27]'
                       }`}
                     >
                       {pref.icon}
@@ -1477,9 +1574,9 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
                     <div className="flex-1 min-w-0">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-display text-sm font-bold">{pref.label}</span>
-                        {selected && <Check className="w-4 h-4 text-[#2563EB] shrink-0" />}
+                        {selected && <Check className="w-4 h-4 text-[#B84A27] shrink-0" />}
                       </div>
-                      <p className="mt-0.5 text-xs text-[#64748B]">{pref.hint}</p>
+                      <p className="mt-0.5 text-xs text-[#73645B]">{pref.hint}</p>
                     </div>
                   </button>
                 );
@@ -1487,46 +1584,45 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
             </div>
 
             {/* Deterministic Financial Review Strip */}
-            <div className="mt-6 p-4 rounded-xl bg-[#FAF7F2] border border-[#E6DFD3] grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 text-xs">
+            <div className="mt-6 p-4 rounded-xl bg-[#FBF6EE] border border-[#E7D9C6] grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4 text-xs">
               <div>
-                <p className="text-[#64748B]">Min / Person</p>
-                <p className="mt-0.5 font-mono tabular-nums font-bold text-[#1D4ED8]">
-                  ${budgetSummary.minimumBudgetPerPerson.toLocaleString()}
+                <p className="text-[#73645B]">Min / Person</p>
+                <p className="mt-0.5 font-mono tabular-nums font-bold text-[#94371A]">
+                  {formatINR(budgetSummary.minimumBudgetPerPerson)}
                 </p>
               </div>
               <div>
-                <p className="text-[#64748B]">Transport</p>
-                <p className="mt-0.5 font-mono tabular-nums font-semibold text-[#0F172A]">
-                  ${budgetSummary.transportationCostTotal.toLocaleString()}
+                <p className="text-[#73645B]">Transport</p>
+                <p className="mt-0.5 font-mono tabular-nums font-semibold text-[#1F1815]">
+                  {formatINR(budgetSummary.transportationCostTotal)}
                 </p>
               </div>
               <div>
-                <p className="text-[#64748B]">Hotel</p>
-                <p className="mt-0.5 font-mono tabular-nums font-semibold text-[#0F172A]">
-                  ${budgetSummary.hotelCostTotal.toLocaleString()}
+                <p className="text-[#73645B]">Hotel</p>
+                <p className="mt-0.5 font-mono tabular-nums font-semibold text-[#1F1815]">
+                  {formatINR(budgetSummary.hotelCostTotal)}
                 </p>
               </div>
               <div>
-                <p className="text-[#64748B]">Addl. Expenses</p>
-                <p className="mt-0.5 font-mono tabular-nums font-semibold text-[#0F172A]">
-                  ${budgetSummary.additionalExpensesTotal.toLocaleString()}
+                <p className="text-[#73645B]">Addl. Expenses</p>
+                <p className="mt-0.5 font-mono tabular-nums font-semibold text-[#1F1815]">
+                  {formatINR(budgetSummary.additionalExpensesTotal)}
                 </p>
               </div>
               <div>
-                <p className="text-[#64748B]">Total Est. Cost</p>
-                <p className="mt-0.5 font-mono tabular-nums font-bold text-[#0F172A]">
-                  ${budgetSummary.totalEstimatedTripCost.toLocaleString()}
+                <p className="text-[#73645B]">Total Est. Cost</p>
+                <p className="mt-0.5 font-mono tabular-nums font-bold text-[#1F1815]">
+                  {formatINR(budgetSummary.totalEstimatedTripCost)}
                 </p>
               </div>
               <div>
-                <p className="text-[#64748B]">Remaining</p>
+                <p className="text-[#73645B]">Remaining</p>
                 <p
                   className={`mt-0.5 font-mono tabular-nums font-bold ${
-                    budgetSummary.remainingBudget >= 0 ? 'text-[#15803D]' : 'text-[#B45309]'
+                    budgetSummary.remainingBudget >= 0 ? 'text-[#2F6E51]' : 'text-[#B45309]'
                   }`}
                 >
-                  {budgetSummary.remainingBudget >= 0 ? '+' : '-'}$
-                  {Math.abs(budgetSummary.remainingBudget).toLocaleString()}
+                  {formatSignedINR(budgetSummary.remainingBudget)}
                 </p>
               </div>
             </div>
@@ -1545,15 +1641,15 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
         )}
 
         {/* Step Navigation Footer: Back / Next / Generate My Trip */}
-        <div className="mt-8 pt-6 border-t border-[#EFE9DD] flex items-center justify-between gap-4">
+        <div className="mt-8 pt-6 border-t border-[#EFE3D2] flex items-center justify-between gap-4">
           <button
             type="button"
             onClick={handleBack}
             disabled={currentStep === 1 || loading}
             className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-xl border text-sm font-semibold transition-colors ${
               currentStep === 1 || loading
-                ? 'border-[#EFE9DD] text-[#CBD5E1] bg-[#FAF7F2] cursor-not-allowed'
-                : 'border-[#E6DFD3] bg-white text-[#0F172A] hover:bg-[#FAF7F2] cursor-pointer'
+                ? 'border-[#EFE3D2] text-[#CBD5E1] bg-[#FBF6EE] cursor-not-allowed'
+                : 'border-[#E7D9C6] bg-white text-[#1F1815] hover:bg-[#FBF6EE] cursor-pointer'
             }`}
           >
             <ArrowLeft className="w-4 h-4" />
@@ -1564,7 +1660,7 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
             <button
               type="button"
               onClick={handleNext}
-              className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] text-white text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-2 px-6 py-2.5 rounded-xl bg-[#B84A27] hover:bg-[#94371A] text-white text-sm font-semibold transition-colors cursor-pointer whitespace-nowrap"
             >
               <span>Next</span>
               <ArrowRight className="w-4 h-4" />
@@ -1574,7 +1670,7 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
               type="button"
               onClick={handleGenerateTrip}
               disabled={loading}
-              className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#2563EB] hover:bg-[#1D4ED8] disabled:bg-[#93C5FD] text-white text-sm sm:text-base font-semibold transition-colors cursor-pointer whitespace-nowrap"
+              className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-[#B84A27] hover:bg-[#94371A] disabled:bg-[#E29F85] text-white text-sm sm:text-base font-semibold transition-colors cursor-pointer whitespace-nowrap"
             >
               {loading ? (
                 <>
@@ -1596,27 +1692,86 @@ export const PlanTripPage: React.FC<PlanTripPageProps> = ({
       {apiError && (
         <div
           role="alert"
-          className="bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] rounded-2xl p-5 flex items-start gap-3"
+          className="bg-[#FEF2F2] border border-[#FECACA] text-[#991B1B] rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4"
         >
-          <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
-          <div>
-            <p className="font-semibold text-sm">Could not generate itinerary</p>
-            <p className="text-sm mt-0.5">{apiError}</p>
+          <div className="flex items-start gap-3">
+            <AlertCircle className="w-5 h-5 shrink-0 mt-0.5" />
+            <div>
+              <p className="font-semibold text-sm">Could not generate itinerary</p>
+              <p className="text-sm mt-0.5">{apiError}</p>
+            </div>
           </div>
+          {!loading && (
+            <button
+              type="button"
+              onClick={handleGenerateTrip}
+              className="px-4 py-2 rounded-xl bg-[#991B1B] hover:bg-[#7F1D1D] text-white text-xs font-semibold whitespace-nowrap cursor-pointer self-start sm:self-center"
+            >
+              Try Again
+            </button>
+          )}
         </div>
       )}
 
-      {/* Loading Skeleton */}
+      {/* Helpful Animated Loading Experience */}
       {loading && (
-        <div className="bg-white border border-[#E6DFD3] rounded-2xl p-8 space-y-6 animate-pulse">
-          <div className="h-7 w-2/3 bg-[#F4EFE6] rounded-lg" />
-          <div className="h-4 w-full bg-[#F4EFE6] rounded-lg" />
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 pt-4">
-            {[1, 2, 3, 4].map((n) => (
-              <div key={n} className="h-16 bg-[#FAF7F2] rounded-xl border border-[#E6DFD3]" />
+        <div
+          ref={loadingSectionRef}
+          aria-live="polite"
+          className="tm-card rounded-2xl p-6 sm:p-8 space-y-6 scroll-mt-24 border-[#FAD4B8] bg-gradient-to-br from-white to-[#FFF5EB]"
+        >
+          <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div className="flex items-center gap-4">
+              <div className="w-12 h-12 rounded-2xl bg-[#B84A27] text-white flex items-center justify-center shrink-0 shadow-sm">
+                <Loader2 className="w-6 h-6 animate-spin" />
+              </div>
+              <div>
+                <h3 className="font-display text-lg sm:text-xl font-bold text-[#1F1815]">
+                  Creating your travel experience...
+                </h3>
+                <p className="text-xs sm:text-sm text-[#4A3F39] mt-0.5">
+                  {loadingElapsedSec < 4
+                    ? `Mapping ${draft.startingLocation} → ${draft.destination} (${draft.durationDays} days, ${formatINR(draft.budgetPerPerson)}/person)...`
+                    : loadingElapsedSec < 9
+                    ? 'Sequencing daily landmarks, local eats, and transit windows...'
+                    : 'Adding scenic photo spots and framing ideas for your route...'}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-3 self-start sm:self-center">
+              <span className="font-mono tabular-nums text-xs font-semibold text-[#94371A] bg-white px-3 py-1.5 rounded-lg border border-[#FAD4B8]">
+                {loadingElapsedSec}s
+              </span>
+              <button
+                type="button"
+                onClick={handleCancelGeneration}
+                className="px-3.5 py-1.5 rounded-lg border border-[#E7D9C6] bg-white hover:bg-[#FBF6EE] text-xs font-semibold text-[#4A3F39] cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+
+          <div className="h-2 w-full rounded-full bg-[#F4EADC] overflow-hidden">
+            <div
+              className="h-full bg-[#B84A27] rounded-full transition-all duration-700"
+              style={{ width: `${Math.min(20 + loadingElapsedSec * 9, 92)}%` }}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 animate-pulse">
+            {[1, 2, 3].map((n) => (
+              <div
+                key={n}
+                className="h-24 bg-white/80 rounded-xl border border-[#EFE3D2] p-4 space-y-2.5"
+              >
+                <div className="h-3.5 w-1/2 bg-[#F4EADC] rounded" />
+                <div className="h-3 w-4/5 bg-[#FBF6EE] rounded" />
+                <div className="h-3 w-2/3 bg-[#FBF6EE] rounded" />
+              </div>
             ))}
           </div>
-          <div className="h-48 bg-[#FAF7F2] rounded-xl border border-[#E6DFD3]" />
         </div>
       )}
 

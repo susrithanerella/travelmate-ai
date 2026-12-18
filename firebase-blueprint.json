@@ -1,0 +1,189 @@
+{
+  "entities": {
+    "UserProfileDoc": {
+      "title": "UserProfileDoc",
+      "description": "Authenticated user profile and travel planning defaults, isolated per UID.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "minLength": 3, "maxLength": 120 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "handle": { "type": "string", "maxLength": 40 },
+        "homeCity": { "type": "string", "maxLength": 100 },
+        "preferredCurrency": { "type": "string", "maxLength": 20 },
+        "defaultTransport": {
+          "type": "string",
+          "enum": ["Flight", "High-Speed Train", "Road Trip", "Bus & Coach", "Mixed Transit"]
+        },
+        "defaultPace": { "type": "string", "enum": ["Relaxed", "Balanced", "Packed"] },
+        "bio": { "type": "string", "maxLength": 400 },
+        "countriesVisited": { "type": "integer" },
+        "savedDestinationIds": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "email",
+        "name",
+        "handle",
+        "homeCity",
+        "preferredCurrency",
+        "defaultTransport",
+        "defaultPace",
+        "bio",
+        "countriesVisited",
+        "savedDestinationIds",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserDirectoryEntry": {
+      "title": "UserDirectoryEntry",
+      "description": "Privacy-safe hashed-email lookup document enabling registered friends to be invited without exposing raw emails publicly.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "name", "updatedAt"]
+    },
+    "TripDoc": {
+      "title": "TripDoc",
+      "description": "Persistent private and collaborative travel itinerary with RBAC roles and live budget/hotel/transport/expense sync.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "memberUids": { "type": "array" },
+        "roles": { "type": "object" },
+        "collaborators": { "type": "array" },
+        "title": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "destination": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "startingLocation": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "durationDays": { "type": "integer" },
+        "startDate": { "type": "string", "maxLength": 40 },
+        "departureTime": { "type": "string", "maxLength": 60 },
+        "transportation": {
+          "type": "string",
+          "enum": ["Flight", "High-Speed Train", "Road Trip", "Bus & Coach", "Mixed Transit"]
+        },
+        "travelers": { "type": "integer" },
+        "totalBudget": { "type": "number" },
+        "estimatedTotalCost": { "type": "number" },
+        "budgetVerdict": { "type": "string", "enum": ["Comfortable Fit", "Smart Balance", "Tight Fit"] },
+        "summary": { "type": "string", "maxLength": 2000 },
+        "bestTimeNote": { "type": "string", "maxLength": 600 },
+        "assistantMessage": { "type": "string", "maxLength": 1000 },
+        "verifiedDistanceKm": { "type": "number" },
+        "budgetBreakdown": { "type": "object" },
+        "transportPlan": { "type": "array" },
+        "recommendedStays": { "type": "array" },
+        "days": { "type": "array" },
+        "packingTips": { "type": "array" },
+        "moneySavingTips": { "type": "array" },
+        "savedPoses": { "type": "array" },
+        "status": { "type": "string", "enum": ["Upcoming", "Draft", "Completed"] },
+        "image": { "type": "string", "maxLength": 500 },
+        "checklist": { "type": "array" },
+        "selectedHotelName": { "type": "string", "maxLength": 160 },
+        "selectedHotelNightlyRate": { "type": "number" },
+        "selectedHotelRoomType": { "type": "string", "maxLength": 120 },
+        "selectedTransportLabel": { "type": "string", "maxLength": 160 },
+        "selectedTransportFarePerPerson": { "type": "number" },
+        "sharedExpenses": { "type": "array" },
+        "sharedStops": { "type": "array" },
+        "lastEditedBy": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "lastEditedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "memberUids",
+        "roles",
+        "collaborators",
+        "title",
+        "destination",
+        "startingLocation",
+        "durationDays",
+        "startDate",
+        "departureTime",
+        "transportation",
+        "travelers",
+        "totalBudget",
+        "estimatedTotalCost",
+        "budgetVerdict",
+        "summary",
+        "bestTimeNote",
+        "budgetBreakdown",
+        "transportPlan",
+        "recommendedStays",
+        "days",
+        "packingTips",
+        "moneySavingTips",
+        "status",
+        "image",
+        "checklist",
+        "lastEditedBy",
+        "createdAt",
+        "lastEditedAt"
+      ]
+    },
+    "TripInvitationDoc": {
+      "title": "TripInvitationDoc",
+      "description": "Email-based trip collaboration invitation linking inviter owner and verified invitee friend.",
+      "type": "object",
+      "properties": {
+        "tripId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "tripTitle": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "tripDestination": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "tripDates": { "type": "string", "maxLength": 80 },
+        "inviterUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "inviterName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "inviterEmail": { "type": "string", "maxLength": 120 },
+        "inviteeUid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "inviteeEmail": { "type": "string", "maxLength": 120 },
+        "inviteeName": { "type": "string", "minLength": 1, "maxLength": 80 },
+        "role": { "type": "string", "enum": ["editor", "viewer"] },
+        "status": { "type": "string", "enum": ["pending", "accepted", "rejected", "revoked"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "respondedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "tripId",
+        "tripTitle",
+        "tripDestination",
+        "tripDates",
+        "inviterUid",
+        "inviterName",
+        "inviterEmail",
+        "inviteeUid",
+        "inviteeEmail",
+        "inviteeName",
+        "role",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfileDoc" },
+      "description": "Private user travel profile and preferences accessible only by the signed-in owner."
+    },
+    "/userDirectory/{emailHash}": {
+      "schema": { "$ref": "#/entities/UserDirectoryEntry" },
+      "description": "Hashed-email lookup entry allowing verified users to invite friends by exact email without listing users."
+    },
+    "/trips/{tripId}": {
+      "schema": { "$ref": "#/entities/TripDoc" },
+      "description": "Private and collaborative travel itineraries synced in real time among owner and invited collaborators."
+    },
+    "/tripInvitations/{inviteId}": {
+      "schema": { "$ref": "#/entities/TripInvitationDoc" },
+      "description": "Trip collaboration invitations addressed to verified friends with accept/reject/revoke lifecycle."
+    }
+  }
+}

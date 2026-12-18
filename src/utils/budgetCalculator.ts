@@ -10,6 +10,7 @@ import type {
   TransportTierOption,
 } from '../types/travel';
 import { IMAGES, SAMPLE_LOCATIONS } from '../data/sampleTravelData';
+import { formatINR } from './currency';
 
 function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
   const R = 6371;
@@ -63,8 +64,8 @@ function resolveLocation(
   const h = deterministicHash(q);
   const pseudoLat = ((h % 110) - 45);
   const pseudoLng = (((h * 7) % 240) - 100);
-  const hotelRate = 48 + (h % 92);
-  const extras = 24 + (h % 36);
+  const hotelRate = 3800 + (h % 65) * 100;
+  const extras = 1600 + (h % 24) * 100;
 
   return {
     location: {
@@ -93,28 +94,28 @@ function computeModeReturnFarePerPerson(
 
   switch (mode) {
     case 'Bus & Coach': {
-      const raw = (14 + d * 0.048) * scale;
-      return Math.max(Math.round(raw), 18);
+      const raw = (900 + d * 3.8) * scale;
+      return Math.max(Math.round(raw / 50) * 50, 900);
     }
     case 'High-Speed Train': {
-      const raw = (18 + d * 0.068) * scale;
-      return Math.max(Math.round(raw), 24);
+      const raw = (1200 + d * 5.2) * scale;
+      return Math.max(Math.round(raw / 50) * 50, 1200);
     }
     case 'Road Trip': {
-      // Fuel + tolls split across travelers in the vehicle
-      const vehicleRoundTripCost = (22 + d * 0.14) * scale;
+      // Fuel + tolls split across travelers in the vehicle (INR)
+      const vehicleRoundTripCost = (1500 + d * 11) * scale;
       const perPerson = vehicleRoundTripCost / Math.max(Math.min(travelers, 4), 1);
-      return Math.max(Math.round(perPerson), 20);
+      return Math.max(Math.round(perPerson / 50) * 50, 1200);
     }
     case 'Flight': {
-      const baseAirportFee = 58 * scale;
-      const airSegment = d < 700 ? d * 0.13 : d < 2500 ? d * 0.095 : 220 + d * 0.055;
-      return Math.max(Math.round((baseAirportFee + airSegment) * scale), 65);
+      const baseAirportFee = 4200 * scale;
+      const airSegment = d < 700 ? d * 9.5 : d < 2500 ? d * 7.2 : 16500 + d * 4.5;
+      return Math.max(Math.round(((baseAirportFee + airSegment) * scale) / 50) * 50, 4500);
     }
     case 'Mixed Transit':
     default: {
-      const raw = (24 + d * 0.075) * scale;
-      return Math.max(Math.round(raw), 30);
+      const raw = (1600 + d * 6.0) * scale;
+      return Math.max(Math.round(raw / 50) * 50, 1600);
     }
   }
 }
@@ -126,8 +127,8 @@ export function calculateDynamicTripBudget(
   const numberOfNights = Math.max(draft.durationDays || 1, 1);
   const numberOfRooms = Math.max(draft.rooms || Math.ceil(travelers / 2), 1);
 
-  const originResolved = resolveLocation(draft.startingLocation, 'loc-boston');
-  const destResolved = resolveLocation(draft.destination, 'loc-lisbon');
+  const originResolved = resolveLocation(draft.startingLocation, 'loc-guntur');
+  const destResolved = resolveLocation(draft.destination, 'loc-kerala');
 
   let distanceKm = haversineKm(
     originResolved.location.lat,
@@ -356,7 +357,7 @@ export function calculateDynamicTripBudget(
         alternatives.push({
           id: 'alt-transport',
           title: `Switch transport to ${cheapestMode}`,
-          description: `Lowers return fare to $${modeMinimumFares[cheapestMode]}/person, bringing minimum budget down to $${altMin}/person.`,
+          description: `Lowers return fare to ${formatINR(modeMinimumFares[cheapestMode])}/person, bringing minimum budget down to ${formatINR(altMin)}/person.`,
           newMinimumPerPerson: altMin,
           actionLabel: `Use ${cheapestMode}`,
           patch: {
@@ -387,7 +388,7 @@ export function calculateDynamicTripBudget(
       alternatives.push({
         id: 'alt-duration',
         title: `Shorten stay to ${suggestedNights} night${suggestedNights > 1 ? 's' : ''}`,
-        description: `Reduces hotel cost per person to $${newHotelPerPerson}, making minimum budget $${altMin}/person.`,
+        description: `Reduces hotel cost per person to ${formatINR(newHotelPerPerson)}, making minimum budget ${formatINR(altMin)}/person.`,
         newMinimumPerPerson: altMin,
         actionLabel: `Set ${suggestedNights} Nights`,
         patch: {
@@ -434,7 +435,7 @@ export function calculateDynamicTripBudget(
       alternatives.push({
         id: 'alt-destination',
         title: `Consider ${affordableDest.loc.fullName}`,
-        description: `Estimated minimum of $${affordableDest.minCost}/person for ${numberOfNights} nights via ${affordableDest.mode}.`,
+        description: `Estimated minimum of ${formatINR(affordableDest.minCost)}/person for ${numberOfNights} nights via ${affordableDest.mode}.`,
         newMinimumPerPerson: affordableDest.minCost,
         actionLabel: `Switch to ${affordableDest.loc.city}`,
         patch: {
@@ -506,8 +507,8 @@ export function buildSampleHotelsForTrip(
   draft: PlannerDraftState
 ): SampleHotelOption[] {
   const summary = calculateDynamicTripBudget(draft);
-  const destText = draft.destination.trim() || 'Lisbon, Portugal';
-  const destResolved = resolveLocation(destText);
+  const destText = draft.destination.trim() || 'Kerala, India';
+  const destResolved = resolveLocation(destText, 'loc-kerala');
   const cityLabel = destResolved.location.city;
   const baseRate = destResolved.location.minNightlyHotelRate;
   const userBudgetPerPerson = Math.max(draft.budgetPerPerson || 0, 0);
@@ -631,10 +632,10 @@ export function buildSampleTransportForTrip(
   draft: PlannerDraftState
 ): SampleTransportOption[] {
   const summary = calculateDynamicTripBudget(draft);
-  const originText = draft.startingLocation.trim() || 'Boston, MA';
-  const destText = draft.destination.trim() || 'Lisbon, Portugal';
-  const originCity = resolveLocation(originText).location.city;
-  const destCity = resolveLocation(destText).location.city;
+  const originText = draft.startingLocation.trim() || 'Guntur, India';
+  const destText = draft.destination.trim() || 'Kerala, India';
+  const originCity = resolveLocation(originText, 'loc-guntur').location.city;
+  const destCity = resolveLocation(destText, 'loc-kerala').location.city;
   const d = summary.distanceKm;
   const userBudgetPerPerson = Math.max(draft.budgetPerPerson || 0, 0);
   const activeHotelPerPerson = summary.hotelCostPerPerson;

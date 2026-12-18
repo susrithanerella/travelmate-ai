@@ -50,7 +50,7 @@ const travelPlanSchema = {
     },
     estimatedTotalCost: {
       type: 'number',
-      description: 'Total estimated cost in USD for all travelers combined.',
+      description: 'Total estimated cost in Indian Rupees (INR) for all travelers combined.',
     },
     summary: {
       type: 'string',
@@ -277,43 +277,67 @@ function isRateLimitError(err: unknown): boolean {
   if (!err || typeof err !== 'object') return false;
   const anyErr = err as { status?: number; message?: string };
   if (anyErr.status === 429) return true;
-  const msg = String(anyErr.message ?? '');
-  return msg.includes('429') || msg.toLowerCase().includes('rate limit') || msg.toLowerCase().includes('quota');
+  const msg = String(anyErr.message ?? '').toLowerCase();
+  return msg.includes('429') || msg.includes('rate limit') || msg.includes('quota') || msg.includes('resource_exhausted');
+}
+
+function isTimeoutError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const msg = String((err as { message?: string }).message ?? '').toLowerCase();
+  return msg.includes('timed out') || msg.includes('timeout') || msg.includes('aborted');
+}
+
+async function withTimeout<T>(promise: Promise<T>, timeoutMs: number, label: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([
+      promise,
+      new Promise<T>((_, reject) => {
+        timer = setTimeout(() => {
+          reject(new Error(`${label} timed out after ${Math.round(timeoutMs / 1000)}s.`));
+        }, timeoutMs);
+      }),
+    ]);
+  } finally {
+    if (timer) clearTimeout(timer);
+  }
 }
 
 async function createWithRetry(
   prompt: string,
   systemInstruction: string,
-  schema: Record<string, unknown> = travelPlanSchema,
-  attempts = 2
+  schema: Record<string, unknown> = travelPlanSchema
 ) {
-  const models = ['gemini-4-hydrogen', 'gemini-3.5-flash-lite'];
+  const attempts: { model: string; thinkingLevel: 'minimal' | 'low'; timeoutMs: number }[] = [
+    { model: 'gemini-3.5-flash-lite', thinkingLevel: 'minimal', timeoutMs: 26000 },
+    { model: 'gemini-4-hydrogen', thinkingLevel: 'low', timeoutMs: 30000 },
+  ];
+
   let lastError: unknown;
 
-  for (const model of models) {
-    for (let i = 0; i < attempts; i++) {
-      try {
-        return await getAiClient().interactions.create({
-          model,
+  for (const cfg of attempts) {
+    try {
+      return await withTimeout(
+        getAiClient().interactions.create({
+          model: cfg.model,
           input: prompt,
           system_instruction: systemInstruction,
-          generation_config: { thinking_level: 'low' },
+          generation_config: { thinking_level: cfg.thinkingLevel },
           response_format: {
             type: 'text',
             mime_type: 'application/json',
             schema,
           },
           store: false,
-        });
-      } catch (err) {
-        lastError = err;
-        if (isRateLimitError(err)) {
-          // Immediately try next free-tier model instead of waiting
-          break;
-        }
-        if (i < attempts - 1) {
-          await new Promise((r) => setTimeout(r, 700 * (i + 1)));
-        }
+        }),
+        cfg.timeoutMs,
+        `AI request (${cfg.model})`
+      );
+    } catch (err) {
+      lastError = err;
+      if (!isRateLimitError(err) && !isTimeoutError(err)) {
+        // Still allow fallback to the secondary model in case of transient model error
+        continue;
       }
     }
   }
@@ -378,13 +402,13 @@ function applyDeterministicBudget(
 
 const SYSTEM_INSTRUCTION =
   'You are TRAVELMATE AI, a warm, friendly, and practical travel itinerary designer. ' +
-  'Create realistic, geographically accurate, actionable day-by-day travel itineraries tailored to the destination, ' +
+  'Create realistic, geographically accurate, concise day-by-day travel itineraries tailored to the destination, ' +
   'departure time window, transportation preference, duration, and traveler interests. ' +
-  'CRITICAL GROUNDING RULES: ' +
+  'CRITICAL GROUNDING & SPEED RULES: ' +
   '1) NEVER invent live hotel availability (e.g., never say "2 rooms left", "available now", or "book at confirmed rate"). Describe stay styles and neighborhoods as sample recommendations only. ' +
-  '2) NEVER invent confirmed ticket prices; always treat all costs as sample estimates aligned with the pre-calculated figures provided. ' +
+  '2) NEVER invent confirmed ticket prices; express all monetary values in Indian Rupees (INR / ₹) and treat all costs as sample estimates aligned with the pre-calculated INR figures provided. ' +
   '3) Only cite intercity travel distance if a verified route distance in km is explicitly supplied in the prompt; for local sightseeing, state "Local neighborhood transfers (distance varies)". ' +
-  '4) For every day, include 3-4 placesToExplore, an ordered visitingSequence, estimatedTimeRequired, photographySpots, creative photographyPoseIdeas, and exactly 3 slots (Morning, Afternoon, Evening). ' +
+  '4) Keep slot descriptions crisp (1-2 sentences) so full trips generate rapidly. For every day, include 3-4 placesToExplore, an ordered visitingSequence, estimatedTimeRequired, 2-3 photographySpots, 2-3 creative photographyPoseIdeas, and 3 slots (Morning, Afternoon, Evening). ' +
   '5) Write assistantMessage in a friendly, helpful tone summarizing what you planned or adjusted.';
 
 const PHOTOGRAPHY_SYSTEM_INSTRUCTION =
@@ -410,7 +434,7 @@ async function startServer() {
     const returnDate = String(body.returnDate ?? '').trim();
     const departureTime = String(body.departureTime ?? 'Mid-Morning (08:30 – 12:00)').trim();
     const transportation = String(body.transportation ?? 'Flight').trim();
-    const budget = Math.max(Number(body.budget) || 1200, 100);
+    const budget = Math.max(Number(body.budget) || 45000, 1000);
     const travelers = Math.min(Math.max(Number(body.travelers) || 1, 1), 12);
     const budgetPerPerson = Number(body.budgetPerPerson) || Math.round(budget / travelers);
     const pace = String(body.pace ?? 'Balanced').trim();
@@ -451,12 +475,12 @@ async function startServer() {
       returnDate ? `Return date: ${returnDate}` : '',
       `Preferred departure time: ${departureTime}`,
       `Preferred primary transportation: ${transportation}${calc?.selectedTransportLabel ? ` (${calc.selectedTransportLabel})` : ''}`,
-      `Budget per person: $${budgetPerPerson} USD (Total combined budget for ${travelers} traveler(s): $${budget} USD)`,
+      `Budget per person: ₹${budgetPerPerson} INR (Total combined budget for ${travelers} traveler(s): ₹${budget} INR). Express all sample estimates in INR.`,
       calc?.selectedHotelLabel
-        ? `Sample Stay Style: ${calc.selectedHotelLabel} (est. $${calc.selectedHotelNightlyRate}/night for ${calc.numberOfRooms ?? 1} room(s))`
+        ? `Sample Stay Style: ${calc.selectedHotelLabel} (est. ₹${calc.selectedHotelNightlyRate}/night for ${calc.numberOfRooms ?? 1} room(s))`
         : '',
       calc?.totalEstimatedTripCost
-        ? `Pre-calculated sample totals — Transport: $${calc.transportationCostTotal}, Hotel: $${calc.hotelCostTotal}, Additional Expenses: $${calc.additionalExpensesTotal}, Total Estimated Cost: $${calc.totalEstimatedTripCost}`
+        ? `Pre-calculated sample totals (INR) — Transport: ₹${calc.transportationCostTotal}, Hotel: ₹${calc.hotelCostTotal}, Additional Expenses: ₹${calc.additionalExpensesTotal}, Total Estimated Cost: ₹${calc.totalEstimatedTripCost}`
         : '',
       `Travel pace: ${pace}`,
       interests.length > 0 ? `Travel interests: ${interests.join(', ')}` : '',
@@ -496,8 +520,13 @@ async function startServer() {
       const message =
         error instanceof Error ? error.message : 'Unable to generate travel plan right now.';
       console.error('Gemini trip generation error:', message);
-      res.status(500).json({
-        error: `Failed to generate itinerary: ${message}`,
+      const status = isTimeoutError(error) ? 504 : isRateLimitError(error) ? 429 : 500;
+      res.status(status).json({
+        error: isTimeoutError(error)
+          ? 'Trip generation took longer than expected. Please try again — your route and budget choices are still saved.'
+          : isRateLimitError(error)
+          ? 'The AI planner is handling high demand right now. Please wait a few seconds and click Try Again.'
+          : `Failed to generate itinerary: ${message}`,
       });
     }
   });
@@ -531,7 +560,7 @@ async function startServer() {
     const departureTime = String(currentPlan.departureTime ?? '');
     const transportation = String(body.transportation ?? currentPlan.transportation ?? 'Flight');
     const travelers = Number(currentPlan.travelers) || 1;
-    const budget = Number(body.budget ?? currentPlan.totalBudget) || 1200;
+    const budget = Number(body.budget ?? currentPlan.totalBudget) || 45000;
     const verifiedKm =
       calc?.verifiedDistanceKm && calc.verifiedDistanceKm > 0
         ? calc.verifiedDistanceKm
@@ -562,9 +591,9 @@ async function startServer() {
         ? `Verified route distance (sample origin-to-destination): ~${verifiedKm} km.`
         : 'Do NOT invent unverified km distances.',
       `Departure date: ${startDate} | Departure window: ${departureTime} | Transport: ${transportation}`,
-      `Total budget cap: $${budget} USD.`,
+      `Total budget cap: ₹${budget} INR. Express all sample estimates in INR.`,
       calc?.totalEstimatedTripCost
-        ? `Pre-calculated sample totals — Transport: $${calc.transportationCostTotal}, Hotel: $${calc.hotelCostTotal}, Additional Expenses: $${calc.additionalExpensesTotal}, Total Estimated Cost: $${calc.totalEstimatedTripCost}`
+        ? `Pre-calculated sample totals (INR) — Transport: ₹${calc.transportationCostTotal}, Hotel: ₹${calc.hotelCostTotal}, Additional Expenses: ₹${calc.additionalExpensesTotal}, Total Estimated Cost: ₹${calc.totalEstimatedTripCost}`
         : '',
       `Current itinerary summary: ${JSON.stringify(compactCurrentDays)}`,
       `Return the updated complete ${durationDays}-day itinerary (all days 1..${durationDays}) with placesToExplore, visitingSequence, estimatedTimeRequired, routeDistanceNote, photographySpots, photographyPoseIdeas, slots, and a friendly assistantMessage explaining what changed.`,
@@ -602,8 +631,13 @@ async function startServer() {
       const message =
         error instanceof Error ? error.message : 'Unable to refine itinerary right now.';
       console.error('Gemini trip refinement error:', message);
-      res.status(500).json({
-        error: `Failed to update itinerary: ${message}`,
+      const status = isTimeoutError(error) ? 504 : isRateLimitError(error) ? 429 : 500;
+      res.status(status).json({
+        error: isTimeoutError(error)
+          ? 'Updating your itinerary timed out. Please try your request again.'
+          : isRateLimitError(error)
+          ? 'The AI planner is busy right now. Please try again in a few seconds.'
+          : `Failed to update itinerary: ${message}`,
       });
     }
   });
@@ -668,8 +702,13 @@ async function startServer() {
           ? error.message
           : 'Unable to generate photography suggestions right now.';
       console.error('Gemini photography assistant error:', message);
-      res.status(500).json({
-        error: `Failed to generate photography suggestions: ${message}`,
+      const status = isTimeoutError(error) ? 504 : isRateLimitError(error) ? 429 : 500;
+      res.status(status).json({
+        error: isTimeoutError(error)
+          ? 'Photography guide generation timed out. Please try again.'
+          : isRateLimitError(error)
+          ? 'The AI Photography Assistant is busy right now. Please try again shortly.'
+          : `Failed to generate photography suggestions: ${message}`,
       });
     }
   });

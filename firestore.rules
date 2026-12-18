@@ -1,0 +1,404 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwnerUid(uid) {
+      return isVerifiedUser() && request.auth.uid == uid;
+    }
+
+    // 3. Entity Validators (called on both create and update; no existing() or diff() inside)
+    function isValidUserProfile(data) {
+      return data.keys().hasAll([
+        'uid', 'email', 'name', 'handle', 'homeCity', 'preferredCurrency',
+        'defaultTransport', 'defaultPace', 'bio', 'countriesVisited',
+        'savedDestinationIds', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'uid', 'email', 'name', 'handle', 'homeCity', 'preferredCurrency',
+        'defaultTransport', 'defaultPace', 'bio', 'countriesVisited',
+        'savedDestinationIds', 'createdAt', 'updatedAt'
+      ]) &&
+      data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+      data.email is string && data.email.size() >= 3 && data.email.size() <= 120 &&
+      data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+      data.handle is string && data.handle.size() <= 40 &&
+      data.homeCity is string && data.homeCity.size() <= 100 &&
+      data.preferredCurrency is string && data.preferredCurrency.size() <= 20 &&
+      data.defaultTransport in ['Flight', 'High-Speed Train', 'Road Trip', 'Bus & Coach', 'Mixed Transit'] &&
+      data.defaultPace in ['Relaxed', 'Balanced', 'Packed'] &&
+      data.bio is string && data.bio.size() <= 400 &&
+      data.countriesVisited is int && data.countriesVisited >= 0 && data.countriesVisited <= 250 &&
+      data.savedDestinationIds is list && data.savedDestinationIds.size() <= 50 &&
+      (data.savedDestinationIds.size() == 0 || (data.savedDestinationIds[0] is string && data.savedDestinationIds[0].size() <= 60)) &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidDirectoryEntry(data) {
+      return data.keys().hasAll(['uid', 'name', 'updatedAt']) &&
+      data.keys().hasOnly(['uid', 'name', 'updatedAt']) &&
+      data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 && data.uid.matches('^[a-zA-Z0-9_\\-]+$') &&
+      data.name is string && data.name.size() >= 1 && data.name.size() <= 80 &&
+      data.updatedAt is timestamp;
+    }
+
+    function isValidTrip(data) {
+      return data.keys().hasAll([
+        'ownerId', 'memberUids', 'roles', 'collaborators',
+        'title', 'destination', 'startingLocation', 'durationDays',
+        'startDate', 'departureTime', 'transportation', 'travelers',
+        'totalBudget', 'estimatedTotalCost', 'budgetVerdict', 'summary',
+        'bestTimeNote', 'budgetBreakdown', 'transportPlan', 'recommendedStays',
+        'days', 'packingTips', 'moneySavingTips', 'status', 'image',
+        'checklist', 'lastEditedBy', 'createdAt', 'lastEditedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'ownerId', 'memberUids', 'roles', 'collaborators',
+        'title', 'destination', 'startingLocation', 'durationDays',
+        'startDate', 'departureTime', 'transportation', 'travelers',
+        'totalBudget', 'estimatedTotalCost', 'budgetVerdict', 'summary',
+        'bestTimeNote', 'assistantMessage', 'verifiedDistanceKm',
+        'budgetBreakdown', 'transportPlan', 'recommendedStays',
+        'days', 'packingTips', 'moneySavingTips', 'savedPoses',
+        'status', 'image', 'checklist',
+        'selectedHotelName', 'selectedHotelNightlyRate', 'selectedHotelRoomType',
+        'selectedTransportLabel', 'selectedTransportFarePerPerson',
+        'sharedExpenses', 'sharedStops',
+        'lastEditedBy', 'createdAt', 'lastEditedAt'
+      ]) &&
+      data.ownerId is string && data.ownerId.size() >= 1 && data.ownerId.size() <= 128 && data.ownerId.matches('^[a-zA-Z0-9_\\-]+$') &&
+      data.memberUids is list && data.memberUids.size() >= 1 && data.memberUids.size() <= 20 &&
+      data.memberUids[0] is string && data.ownerId in data.memberUids &&
+      data.roles is map && data.roles.keys().size() >= 1 && data.roles.keys().size() <= 20 &&
+      data.roles[data.ownerId] == 'owner' &&
+      data.collaborators is list && data.collaborators.size() >= 1 && data.collaborators.size() <= 20 &&
+      data.collaborators[0] is map &&
+      data.title is string && data.title.size() >= 1 && data.title.size() <= 160 &&
+      data.destination is string && data.destination.size() >= 1 && data.destination.size() <= 120 &&
+      data.startingLocation is string && data.startingLocation.size() >= 1 && data.startingLocation.size() <= 120 &&
+      data.durationDays is int && data.durationDays >= 1 && data.durationDays <= 30 &&
+      data.startDate is string && data.startDate.size() <= 40 &&
+      data.departureTime is string && data.departureTime.size() <= 60 &&
+      data.transportation in ['Flight', 'High-Speed Train', 'Road Trip', 'Bus & Coach', 'Mixed Transit'] &&
+      data.travelers is int && data.travelers >= 1 && data.travelers <= 20 &&
+      data.totalBudget is number && data.totalBudget >= 0 && data.totalBudget <= 100000000 &&
+      data.estimatedTotalCost is number && data.estimatedTotalCost >= 0 && data.estimatedTotalCost <= 100000000 &&
+      data.budgetVerdict in ['Comfortable Fit', 'Smart Balance', 'Tight Fit'] &&
+      data.summary is string && data.summary.size() <= 2000 &&
+      data.bestTimeNote is string && data.bestTimeNote.size() <= 600 &&
+      (!('assistantMessage' in data) || (data.assistantMessage is string && data.assistantMessage.size() <= 1000)) &&
+      (!('verifiedDistanceKm' in data) || data.verifiedDistanceKm == null || (data.verifiedDistanceKm is number && data.verifiedDistanceKm >= 0 && data.verifiedDistanceKm <= 40000)) &&
+      data.budgetBreakdown is map &&
+      data.transportPlan is list && data.transportPlan.size() <= 12 &&
+      (data.transportPlan.size() == 0 || data.transportPlan[0] is map) &&
+      data.recommendedStays is list && data.recommendedStays.size() <= 10 &&
+      (data.recommendedStays.size() == 0 || data.recommendedStays[0] is map) &&
+      data.days is list && data.days.size() <= 14 &&
+      (data.days.size() == 0 || data.days[0] is map) &&
+      data.packingTips is list && data.packingTips.size() <= 20 &&
+      (data.packingTips.size() == 0 || (data.packingTips[0] is string && data.packingTips[0].size() <= 300)) &&
+      data.moneySavingTips is list && data.moneySavingTips.size() <= 20 &&
+      (data.moneySavingTips.size() == 0 || (data.moneySavingTips[0] is string && data.moneySavingTips[0].size() <= 300)) &&
+      (!('savedPoses' in data) || (data.savedPoses is list && data.savedPoses.size() <= 40 && (data.savedPoses.size() == 0 || data.savedPoses[0] is map))) &&
+      data.status in ['Upcoming', 'Draft', 'Completed'] &&
+      data.image is string && data.image.size() <= 500 &&
+      data.checklist is list && data.checklist.size() <= 50 &&
+      (data.checklist.size() == 0 || data.checklist[0] is map) &&
+      (!('selectedHotelName' in data) || data.selectedHotelName == null || (data.selectedHotelName is string && data.selectedHotelName.size() <= 160)) &&
+      (!('selectedHotelNightlyRate' in data) || data.selectedHotelNightlyRate == null || (data.selectedHotelNightlyRate is number && data.selectedHotelNightlyRate >= 0)) &&
+      (!('selectedHotelRoomType' in data) || data.selectedHotelRoomType == null || (data.selectedHotelRoomType is string && data.selectedHotelRoomType.size() <= 120)) &&
+      (!('selectedTransportLabel' in data) || data.selectedTransportLabel == null || (data.selectedTransportLabel is string && data.selectedTransportLabel.size() <= 160)) &&
+      (!('selectedTransportFarePerPerson' in data) || data.selectedTransportFarePerPerson == null || (data.selectedTransportFarePerPerson is number && data.selectedTransportFarePerPerson >= 0)) &&
+      (!('sharedExpenses' in data) || (data.sharedExpenses is list && data.sharedExpenses.size() <= 100 && (data.sharedExpenses.size() == 0 || data.sharedExpenses[0] is map))) &&
+      (!('sharedStops' in data) || (data.sharedStops is list && data.sharedStops.size() <= 80 && (data.sharedStops.size() == 0 || data.sharedStops[0] is map))) &&
+      data.lastEditedBy is map &&
+      data.lastEditedBy.keys().hasAll(['uid', 'name', 'role', 'summary']) &&
+      data.lastEditedBy.keys().hasOnly(['uid', 'name', 'role', 'summary']) &&
+      data.lastEditedBy.uid is string && data.lastEditedBy.uid.size() >= 1 && data.lastEditedBy.uid.size() <= 128 &&
+      data.lastEditedBy.name is string && data.lastEditedBy.name.size() >= 1 && data.lastEditedBy.name.size() <= 80 &&
+      data.lastEditedBy.role in ['owner', 'editor', 'viewer'] &&
+      data.lastEditedBy.summary is string && data.lastEditedBy.summary.size() <= 160 &&
+      data.createdAt is timestamp &&
+      data.lastEditedAt is timestamp;
+    }
+
+    function isValidInvitation(data) {
+      return data.keys().hasAll([
+        'tripId', 'tripTitle', 'tripDestination', 'tripDates',
+        'inviterUid', 'inviterName', 'inviterEmail',
+        'inviteeUid', 'inviteeEmail', 'inviteeName',
+        'role', 'status', 'createdAt', 'updatedAt'
+      ]) &&
+      data.keys().hasOnly([
+        'tripId', 'tripTitle', 'tripDestination', 'tripDates',
+        'inviterUid', 'inviterName', 'inviterEmail',
+        'inviteeUid', 'inviteeEmail', 'inviteeName',
+        'role', 'status', 'createdAt', 'updatedAt', 'respondedAt'
+      ]) &&
+      data.tripId is string && data.tripId.size() >= 1 && data.tripId.size() <= 128 && data.tripId.matches('^[a-zA-Z0-9_\\-]+$') &&
+      data.tripTitle is string && data.tripTitle.size() >= 1 && data.tripTitle.size() <= 160 &&
+      data.tripDestination is string && data.tripDestination.size() >= 1 && data.tripDestination.size() <= 120 &&
+      data.tripDates is string && data.tripDates.size() <= 80 &&
+      data.inviterUid is string && data.inviterUid.size() >= 1 && data.inviterUid.size() <= 128 && data.inviterUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+      data.inviterName is string && data.inviterName.size() >= 1 && data.inviterName.size() <= 80 &&
+      data.inviterEmail is string && data.inviterEmail.size() >= 3 && data.inviterEmail.size() <= 120 &&
+      data.inviteeUid is string && data.inviteeUid.size() >= 1 && data.inviteeUid.size() <= 128 && data.inviteeUid.matches('^[a-zA-Z0-9_\\-]+$') &&
+      data.inviteeEmail is string && data.inviteeEmail.size() >= 3 && data.inviteeEmail.size() <= 120 &&
+      data.inviteeName is string && data.inviteeName.size() >= 1 && data.inviteeName.size() <= 80 &&
+      data.role in ['editor', 'viewer'] &&
+      data.status in ['pending', 'accepted', 'rejected', 'revoked'] &&
+      data.createdAt is timestamp &&
+      data.updatedAt is timestamp &&
+      (!('respondedAt' in data) || data.respondedAt is timestamp);
+    }
+
+    // 4. Collection Rules
+
+    // Private user profiles (email PII strictly isolated to owner)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isOwnerUid(userId);
+      allow list: if false;
+      allow create: if isValidId(userId) &&
+        isOwnerUid(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == userId &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) &&
+        isOwnerUid(userId) &&
+        isValidUserProfile(incoming()) &&
+        incoming().uid == existing().uid &&
+        incoming().email == existing().email &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'name', 'handle', 'homeCity', 'preferredCurrency',
+          'defaultTransport', 'defaultPace', 'bio', 'countriesVisited',
+          'savedDestinationIds', 'updatedAt'
+        ]);
+      allow delete: if false;
+    }
+
+    // Privacy-safe hashed email directory (no email PII stored, exact get lookup only)
+    match /userDirectory/{emailHash} {
+      allow get: if isValidId(emailHash) && emailHash.size() == 64 && isVerifiedUser();
+      allow list: if false;
+      allow create: if isValidId(emailHash) &&
+        emailHash.size() == 64 &&
+        isVerifiedUser() &&
+        isValidDirectoryEntry(incoming()) &&
+        incoming().uid == request.auth.uid &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(emailHash) &&
+        emailHash.size() == 64 &&
+        isVerifiedUser() &&
+        isValidDirectoryEntry(incoming()) &&
+        existing().uid == request.auth.uid &&
+        incoming().uid == existing().uid &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['name', 'updatedAt']);
+      allow delete: if isValidId(emailHash) && isVerifiedUser() && existing().uid == request.auth.uid;
+    }
+
+    // Private & collaborative trips
+    match /trips/{tripId} {
+      allow get: if isValidId(tripId) &&
+        isVerifiedUser() &&
+        (request.auth.uid in existing().memberUids);
+
+      allow list: if isVerifiedUser() &&
+        (request.auth.uid in existing().memberUids);
+
+      allow create: if isValidId(tripId) &&
+        isVerifiedUser() &&
+        isValidTrip(incoming()) &&
+        incoming().ownerId == request.auth.uid &&
+        incoming().memberUids.size() == 1 &&
+        incoming().memberUids[0] == request.auth.uid &&
+        incoming().roles.keys().size() == 1 &&
+        incoming().lastEditedBy.uid == request.auth.uid &&
+        incoming().lastEditedBy.role == 'owner' &&
+        incoming().createdAt == request.time &&
+        incoming().lastEditedAt == request.time;
+
+      allow update: if isValidId(tripId) &&
+        isVerifiedUser() &&
+        isValidTrip(incoming()) &&
+        incoming().ownerId == existing().ownerId &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().lastEditedBy.uid == request.auth.uid &&
+        incoming().lastEditedAt == request.time && (
+          // Action 1: Owner edits trip details and/or collaborator roster/roles
+          (
+            existing().roles[request.auth.uid] == 'owner' &&
+            incoming().roles[existing().ownerId] == 'owner' &&
+            incoming().lastEditedBy.role == 'owner' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'memberUids', 'roles', 'collaborators',
+              'title', 'destination', 'startingLocation', 'durationDays',
+              'startDate', 'departureTime', 'transportation', 'travelers',
+              'totalBudget', 'estimatedTotalCost', 'budgetVerdict', 'summary',
+              'bestTimeNote', 'assistantMessage', 'verifiedDistanceKm',
+              'budgetBreakdown', 'transportPlan', 'recommendedStays',
+              'days', 'packingTips', 'moneySavingTips', 'savedPoses',
+              'status', 'image', 'checklist',
+              'selectedHotelName', 'selectedHotelNightlyRate', 'selectedHotelRoomType',
+              'selectedTransportLabel', 'selectedTransportFarePerPerson',
+              'sharedExpenses', 'sharedStops',
+              'lastEditedBy', 'lastEditedAt'
+            ])
+          ) ||
+          // Action 2: Authorized Editor modifies itinerary, budget, hotel, transport, checklist, or shared expenses
+          (
+            existing().roles[request.auth.uid] == 'editor' &&
+            incoming().lastEditedBy.role == 'editor' &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title', 'destination', 'startingLocation', 'durationDays',
+              'startDate', 'departureTime', 'transportation', 'travelers',
+              'totalBudget', 'estimatedTotalCost', 'budgetVerdict', 'summary',
+              'bestTimeNote', 'assistantMessage', 'verifiedDistanceKm',
+              'budgetBreakdown', 'transportPlan', 'recommendedStays',
+              'days', 'packingTips', 'moneySavingTips', 'savedPoses',
+              'status', 'image', 'checklist',
+              'selectedHotelName', 'selectedHotelNightlyRate', 'selectedHotelRoomType',
+              'selectedTransportLabel', 'selectedTransportFarePerPerson',
+              'sharedExpenses', 'sharedStops',
+              'lastEditedBy', 'lastEditedAt'
+            ])
+          ) ||
+          // Action 3: Invited friend atomically accepts pending invitation
+          (
+            !(request.auth.uid in existing().memberUids) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'memberUids', 'roles', 'collaborators', 'lastEditedBy', 'lastEditedAt'
+            ]) &&
+            incoming().memberUids.hasAll(existing().memberUids) &&
+            (request.auth.uid in incoming().memberUids) &&
+            incoming().memberUids.size() == existing().memberUids.size() + 1 &&
+            incoming().collaborators.size() == existing().collaborators.size() + 1 &&
+            incoming().roles.diff(existing().roles).affectedKeys().hasOnly([request.auth.uid]) &&
+            exists(/databases/$(database)/documents/tripInvitations/$(tripId + '_' + request.auth.uid)) &&
+            get(/databases/$(database)/documents/tripInvitations/$(tripId + '_' + request.auth.uid)).data.status == 'pending' &&
+            get(/databases/$(database)/documents/tripInvitations/$(tripId + '_' + request.auth.uid)).data.inviteeUid == request.auth.uid &&
+            incoming().roles[request.auth.uid] == get(/databases/$(database)/documents/tripInvitations/$(tripId + '_' + request.auth.uid)).data.role &&
+            incoming().lastEditedBy.role == get(/databases/$(database)/documents/tripInvitations/$(tripId + '_' + request.auth.uid)).data.role &&
+            getAfter(/databases/$(database)/documents/tripInvitations/$(tripId + '_' + request.auth.uid)).data.status == 'accepted'
+          ) ||
+          // Action 4: Non-owner collaborator voluntarily leaves trip
+          (
+            (request.auth.uid in existing().memberUids) &&
+            existing().ownerId != request.auth.uid &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'memberUids', 'roles', 'collaborators', 'lastEditedBy', 'lastEditedAt'
+            ]) &&
+            !(request.auth.uid in incoming().memberUids) &&
+            incoming().memberUids.size() == existing().memberUids.size() - 1 &&
+            incoming().collaborators.size() == existing().collaborators.size() - 1 &&
+            existing().memberUids.hasAll(incoming().memberUids) &&
+            existing().roles.diff(incoming().roles).affectedKeys().hasOnly([request.auth.uid])
+          )
+        );
+
+      allow delete: if isValidId(tripId) &&
+        isVerifiedUser() &&
+        existing().ownerId == request.auth.uid;
+    }
+
+    // Email-based Trip Invitations (deterministic ID: {tripId}_{inviteeUid})
+    match /tripInvitations/{inviteId} {
+      allow get: if isValidId(inviteId) &&
+        isVerifiedUser() &&
+        (existing().inviterUid == request.auth.uid || existing().inviteeUid == request.auth.uid);
+
+      allow list: if isVerifiedUser() &&
+        (existing().inviterUid == request.auth.uid || existing().inviteeUid == request.auth.uid);
+
+      allow create: if isValidId(inviteId) &&
+        isVerifiedUser() &&
+        isValidInvitation(incoming()) &&
+        inviteId == (incoming().tripId + '_' + incoming().inviteeUid) &&
+        incoming().inviterUid == request.auth.uid &&
+        incoming().inviteeUid != request.auth.uid &&
+        incoming().status == 'pending' &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time &&
+        exists(/databases/$(database)/documents/trips/$(incoming().tripId)) &&
+        get(/databases/$(database)/documents/trips/$(incoming().tripId)).data.ownerId == request.auth.uid;
+
+      allow update: if isValidId(inviteId) &&
+        isVerifiedUser() &&
+        isValidInvitation(incoming()) &&
+        incoming().tripId == existing().tripId &&
+        incoming().inviterUid == existing().inviterUid &&
+        incoming().inviteeUid == existing().inviteeUid &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time && (
+          // Action 1: Invitee accepts pending invitation atomically with Trip join
+          (
+            existing().inviteeUid == request.auth.uid &&
+            existing().status == 'pending' &&
+            incoming().status == 'accepted' &&
+            incoming().respondedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'respondedAt', 'updatedAt']) &&
+            existsAfter(/databases/$(database)/documents/trips/$(existing().tripId)) &&
+            (request.auth.uid in getAfter(/databases/$(database)/documents/trips/$(existing().tripId)).data.memberUids)
+          ) ||
+          // Action 2: Invitee rejects pending invitation
+          (
+            existing().inviteeUid == request.auth.uid &&
+            existing().status == 'pending' &&
+            incoming().status == 'rejected' &&
+            incoming().respondedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'respondedAt', 'updatedAt'])
+          ) ||
+          // Action 3: Owner revokes pending invitation
+          (
+            existing().inviterUid == request.auth.uid &&
+            existing().status == 'pending' &&
+            incoming().status == 'revoked' &&
+            incoming().respondedAt == request.time &&
+            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'respondedAt', 'updatedAt'])
+          ) ||
+          // Action 4: Owner re-invites a non-member after rejected/revoked/removal
+          (
+            existing().inviterUid == request.auth.uid &&
+            existing().status != 'pending' &&
+            incoming().status == 'pending' &&
+            !(existing().inviteeUid in get(/databases/$(database)/documents/trips/$(existing().tripId)).data.memberUids) &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'status', 'role', 'tripTitle', 'tripDestination', 'tripDates', 'updatedAt'
+            ])
+          )
+        );
+
+      allow delete: if isValidId(inviteId) &&
+        isVerifiedUser() &&
+        existing().inviterUid == request.auth.uid;
+    }
+  }
+}
